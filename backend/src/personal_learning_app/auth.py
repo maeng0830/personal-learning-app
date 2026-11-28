@@ -23,7 +23,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
-MIN_PASSWORD_LENGTH = 15
+MIN_PASSWORD_LENGTH = 11
 MAX_PASSWORD_LENGTH = 128
 MAX_PASSWORD_BYTES = 1024
 SESSION_MAX_AGE = 604800
@@ -97,7 +97,7 @@ class AuthError(Exception):
 
 def validate_password(password: str) -> None:
     if not MIN_PASSWORD_LENGTH <= len(password) <= MAX_PASSWORD_LENGTH:
-        raise PasswordValidationError("비밀번호는 15~128자여야 합니다.")
+        raise PasswordValidationError("비밀번호는 11~128자여야 합니다.")
     try:
         encoded = password.encode("utf-8")
     except UnicodeEncodeError:

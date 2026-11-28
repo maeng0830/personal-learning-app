@@ -220,7 +220,7 @@ def test_relogin_rotates_current_session_and_reset_revokes_it(auth_client, migra
         {},
         {"password": None},
         {"password": 123},
-        {"password": "short"},
+        {"password": "x" * 10},
         {"password": "x" * 129},
         {"password": "x" * 15 + "\ud800"},
         {"password": PASSWORD, "extra": "secret"},

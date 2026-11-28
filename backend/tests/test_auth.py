@@ -6,13 +6,13 @@ from personal_learning_app.auth import PASSWORD_HASH, PasswordValidationError, v
 
 
 @pytest.mark.parametrize(
-    "password", ["a" * 15, "a" * 128, "한글 공백 비밀번호 충분한 길이", " " * 15, "😀" * 128]
+    "password", ["a" * 11, "a" * 128, "한글 공백 비밀번호 충분한 길이", " " * 11, "😀" * 128]
 )
 def test_password_policy_accepts_boundaries_and_preserves_content(password):
     validate_password(password)
 
 
-@pytest.mark.parametrize("password", ["", "a" * 14, "a" * 129, "비밀" * 65, "a" * 15 + "\ud800"])
+@pytest.mark.parametrize("password", ["", "a" * 10, "a" * 129, "비밀" * 65, "a" * 11 + "\ud800"])
 def test_password_policy_rejects_invalid_input_without_echo(password):
     with pytest.raises(PasswordValidationError) as error:
         validate_password(password)

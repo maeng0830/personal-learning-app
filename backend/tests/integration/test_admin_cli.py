@@ -13,8 +13,8 @@ from personal_learning_app.auth import PASSWORD_HASH
 
 pytestmark = pytest.mark.integration
 COMMAND = [sys.executable, "-m", "personal_learning_app.admin"]
-PASSWORD = "test-only-hidden-password"
-REPLACEMENT = "test-only-new-hidden-password"
+PASSWORD = "cli-init-11"
+REPLACEMENT = "cli-next-11"
 
 
 def run_terminal(arguments, answers):
