@@ -126,8 +126,8 @@ export default function App() {
     event.preventDefault()
     if (busy) return
     const length = Array.from(password).length
-    if (length < 15 || length > 128) {
-      setMessage('비밀번호는 15~128자로 입력해 주세요.')
+    if (length < 11 || length > 128) {
+      setMessage('비밀번호는 11~128자로 입력해 주세요.')
       return
     }
     setBusy(true)
@@ -184,7 +184,7 @@ export default function App() {
             <input id="password" name="password" type="password" autoComplete="current-password"
               required disabled={busy} value={password} onChange={(event) => setPassword(event.target.value)}
               aria-describedby="password-help" />
-            <p id="password-help" className="help">15~128자이며 공백과 한글을 그대로 사용합니다.</p>
+            <p id="password-help" className="help">11~128자이며 공백과 한글을 그대로 사용합니다.</p>
             <button type="submit" disabled={busy}>{busy ? '로그인 중…' : '로그인'}</button>
           </form>}
         {status === 'ready' && session?.authenticated && <>

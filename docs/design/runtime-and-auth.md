@@ -4,7 +4,7 @@
 
 전체 흐름은 **설정 검사 → PostgreSQL 준비 → 명시적 migration → 앱 실행 → 로컬 관리자 초기 설정 → 브라우저 로그인 → 인증된 API 사용**입니다. DB나 브라우저가 재시작되어도 유효한 세션은 유지하며, 비밀번호 재설정과 로그아웃은 DB에서 세션 효력을 없앱니다.
 
-**작성일: 2026-11-28. 갱신일: 2026-11-29. 상태: 실행 기반·관리자 인증·DB 백업/격리 복원 구현입니다.** 관리자 자격·세션·시도 제한 스키마, 로그인/로그아웃 API·화면과 CSRF/Origin 보호를 제공합니다. 실제 사용 명령과 확인 범위는 [운영 문서](../operations.md)를 따르며 2단계 전체 완료와 구분합니다. Windows 브라우저·자동 시작은 미검증입니다.
+**작성일: 2026-11-28. 갱신일: 2026-11-29. 상태: 실행 기반·관리자 인증·DB 백업/격리 복원 구현입니다.** 관리자 자격·세션·시도 제한 스키마, 로그인/로그아웃 API·화면과 CSRF/Origin 보호를 제공합니다. 실제 사용 명령과 확인 범위는 [운영 문서](../operations.md)를 따르며 2단계 전체 완료와 구분합니다. Windows 브라우저·WSL 재시작 후 앱 복구는 검증했으며 터미널 종료 후 유지·Windows 재부팅 후 자동 시작은 미검증입니다.
 
 ## 1. 구현 범위와 선택 이유
 
@@ -121,7 +121,7 @@ DB 최초 초기화 스크립트는 `APP_DB_USER`를 `NOSUPERUSER NOCREATEDB NOC
 
 - `app`은 컨테이너의 `0.0.0.0:8000`에서 수신하고 호스트에는 `127.0.0.1:18080:8000`으로만 공개합니다. Vite 개발 서버도 loopback에만 바인딩합니다.
 - `db`에는 호스트 `ports`를 정의하지 않습니다. 운영·개발·테스트 Compose 프로젝트와 볼륨 이름을 분리합니다.
-- `app`, `db`에 `restart: unless-stopped`를 적용합니다. Windows/WSL/Docker 자동 시작 자체의 실제 확인은 운영 검증 항목으로 남깁니다.
+- `app`, `db`에 `restart: unless-stopped`를 적용합니다. WSL 재시작 후 Docker·기존 컨테이너 복구는 확인했습니다. 터미널 종료 후 유지·Windows 재부팅 후 자동 시작은 후속 운영 검증 항목으로 남깁니다.
 - DB는 `pg_isready -h 127.0.0.1`로 TCP 수신 상태를 검사합니다. 초기화 스크립트 실행 중인 임시 Unix socket 서버를 준비 완료로 판단하지 않습니다. 최초 `compose up`에서는 `depends_on: condition: service_healthy`로 기다리며, Docker 데몬 재시작 때 이 순서가 보장된다고 가정하지 않습니다. [PostgreSQL 공식 이미지의 초기화 동작](https://github.com/docker-library/postgres/blob/master/docker-entrypoint.sh)
 - export bind mount는 `read_only: true`, `bind.create_host_path: false`로 설정합니다. 설치 과정에서 빈 디렉터리를 명시적으로 만들며 경로 오타로 새 폴더가 자동 생성되지 않게 합니다.
 - app 프로세스는 `APP_UID:APP_GID`로 실행하여 호스트 소유자의 `0700` export 폴더도 읽을 수 있게 합니다. 임의 UID로 실행한 뒤 원본 폴더를 `0777`로 열지 않습니다. 실제 Vault 폴더 소유자가 다르면 읽기 권한을 확인한 뒤 등록하고 기존 폴더를 자동 chown하지 않습니다.
@@ -184,7 +184,7 @@ health 응답은 `{"status":"ok"}` 또는 `{"status":"unavailable","code":"DATAB
 
 ### 비밀번호와 로컬 명령
 
-비밀번호는 15~128 Unicode 코드 포인트, UTF-8 최대 1024 bytes로 제한합니다. 문자 종류 조합을 강제하지 않고 공백·한글·붙여넣기를 허용합니다. 입력을 trim·Unicode 정규화하거나 잘라 저장하지 않습니다. 관리자 초기 설정과 로그인에 같은 최대 길이 검증을 적용합니다.
+비밀번호는 11~128 Unicode 코드 포인트, UTF-8 최대 1024 bytes로 제한합니다. 문자 종류 조합을 강제하지 않고 공백·한글·붙여넣기를 허용합니다. 입력을 trim·Unicode 정규화하거나 잘라 저장하지 않습니다. 관리자 초기 설정과 로그인에 같은 최대 길이 검증을 적용합니다.
 
 해시는 `pwdlib`의 Argon2id를 사용합니다. 초기 비용은 메모리 65536 KiB·반복 3·병렬도 4로 정하고 salt·알고리즘·비용이 포함된 PHC 문자열을 저장합니다. 현재 비용의 컨테이너 측정 결과는 운영 문서에 기록합니다. 기동 시 매번 해시하거나 임의로 비용을 낮추지 않으며, 변경이 필요하면 측정 근거와 함께 조정합니다. [FastAPI의 pwdlib·Argon2 안내](https://fastapi.tiangolo.com/tutorial/security/oauth2-jwt/)
 

@@ -10,7 +10,7 @@ from personal_learning_app.auth import initialize_admin, reset_password
 from personal_learning_app.main import create_app
 
 pytestmark = pytest.mark.integration
-PASSWORD = "browser-test-only-password"
+PASSWORD = "browser-11!"
 
 
 @pytest.fixture(scope="module")
@@ -70,6 +70,9 @@ def test_browser_setup_login_refresh_reconnect_and_logout(browser_page, migrated
     expect(page.get_by_text("관리자 비밀번호를 먼저 설정해 주세요.")).to_be_visible()
     initialize_admin(migrated_engine, PASSWORD)
     page.get_by_role("button", name="다시 확인").click()
+    page.get_by_label("관리자 비밀번호").fill("x" * 10)
+    page.get_by_role("button", name="로그인", exact=True).click()
+    expect(page.get_by_role("alert")).to_contain_text("11~128자")
     page.get_by_label("관리자 비밀번호").fill("wrong-browser-test-password")
     page.get_by_role("button", name="로그인", exact=True).click()
     expect(page.get_by_role("alert")).to_contain_text("비밀번호를 확인")
