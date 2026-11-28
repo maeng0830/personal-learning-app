@@ -13,6 +13,7 @@
 ## 프로젝트 문서
 
 - [아키텍처](docs/architecture.md): 앱의 책임 경계·실행 구조·데이터·인증·학습·LLM 비용 정책을 정의하는 공통 설계입니다.
+- [실행·인증 상세 설계](docs/design/runtime-and-auth.md): 2단계의 버전·설정·Compose·DB/migration·관리자 인증 계약입니다. 현재 구현 전 검토용 문서입니다.
 - [구현 계획](docs/implementation-plan.md): 앱 전용 1~7단계의 작업 범위·선행 조건·검증·완료 기준과 진행 상태입니다.
 - [개발 작업 흐름](docs/development-workflow.md): Issue·브랜치·스킬 기반 PR 작성·Codex 리뷰·CI·병합 절차입니다.
 - [프로젝트 작업 지침](AGENTS.md): 이 저장소의 작업·커밋·리뷰 규칙입니다.
