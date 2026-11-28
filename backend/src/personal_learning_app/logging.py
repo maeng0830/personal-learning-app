@@ -12,7 +12,7 @@ class JsonFormatter(logging.Formatter):
             "level": record.levelname,
             "event": record.getMessage(),
         }
-        for name in ("request_id", "path", "status_code", "duration_ms"):
+        for name in ("request_id", "path", "status_code", "duration_ms", "error_code"):
             if hasattr(record, name):
                 fields[name] = getattr(record, name)
         if record.exc_info and record.exc_info[0] is not None:

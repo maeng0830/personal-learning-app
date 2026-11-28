@@ -31,6 +31,10 @@ FROM runtime AS test
 USER 0
 COPY backend/requirements-dev.txt ./
 RUN pip install --no-cache-dir --require-hashes -r requirements-dev.txt
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && python -m playwright install --with-deps --only-shell chromium \
+    && rm -rf /var/lib/apt/lists/*
 COPY backend/pyproject.toml ./
 COPY backend/tests/ ./tests/
 COPY scripts/ /app/scripts/

@@ -23,6 +23,18 @@ def test_readiness_fails_without_database_and_does_not_leak_details(client: Test
     assert "unit-test-password" not in response.text
 
 
+def test_auth_database_failure_is_not_reported_as_invalid_password(client: TestClient, settings):
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"password": "test-only-secret-password"},
+        headers={"Origin": settings.app_origin},
+    )
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "DATABASE_UNAVAILABLE"
+    assert response.headers["cache-control"] == "no-store"
+    assert "test-only-secret-password" not in response.text
+
+
 @pytest.mark.parametrize("path", ["/api/v1/missing", "/health/missing", "/assets/missing.js"])
 def test_missing_routes_are_not_spa_html(client: TestClient, path: str):
     response = client.get(path)
@@ -33,7 +45,8 @@ def test_missing_routes_are_not_spa_html(client: TestClient, path: str):
 def test_invalid_method_and_disabled_docs(client: TestClient):
     assert client.post("/").status_code == 405
     assert client.post("/health/live").status_code == 405
-    for path in ("/docs", "/redoc", "/openapi.json", "/login"):
+    assert client.get("/login").status_code == 200
+    for path in ("/docs", "/redoc", "/openapi.json"):
         assert client.get(path).status_code == 404
 
 

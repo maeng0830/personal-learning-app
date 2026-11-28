@@ -36,6 +36,7 @@ def test_migration_is_explicit_idempotent_and_readiness_is_read_only(
         "admin_credentials",
         "admin_sessions",
         "alembic_version",
+        "auth_login_limits",
     }
     with migrated_engine.connect() as connection:
         assert connection.execute(text("SELECT count(*) FROM admin_credentials")).scalar_one() == 0
