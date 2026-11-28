@@ -15,6 +15,8 @@ __pycache__/
 .coverage
 .coverage.*
 htmlcov/
+.ruff_cache/
+*.egg-info/
 
 # 프론트엔드 의존성·빌드·테스트 생성 결과
 node_modules/
@@ -22,5 +24,8 @@ dist/
 *.tsbuildinfo
 coverage/
 
-# 개인 export·DB 백업·실행 로그는 저장 경로 확정 시 경로별로 추가
+# 로컬 개발 export·백업·검증 산출물
+/.local/
+
+# 다른 개인 export·DB 백업·실행 로그 경로는 사용 시 별도로 추가
 # JSON·SQL·Markdown·잠금 파일의 확장자 전체를 제외하지 않음

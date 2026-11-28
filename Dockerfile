@@ -1,0 +1,38 @@
+FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS frontend
+WORKDIR /app/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run lint && npm run build
+
+FROM python:3.14.10-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d AS python-deps
+WORKDIR /app/backend
+COPY backend/requirements.txt ./
+RUN python -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir --require-hashes -r requirements.txt
+
+FROM python:3.14.10-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d AS runtime
+ENV PATH="/opt/venv/bin:$PATH" \
+    PYTHONPATH=/app/backend/src \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+WORKDIR /app/backend
+COPY --from=python-deps /opt/venv /opt/venv
+COPY backend/src/ ./src/
+COPY backend/migrations/ ./migrations/
+COPY backend/alembic.ini ./
+COPY --from=frontend /app/frontend/dist /app/frontend/dist
+USER 1000:1000
+EXPOSE 8000
+HEALTHCHECK --interval=5s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)"]
+CMD ["uvicorn", "personal_learning_app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers", "--no-access-log"]
+
+FROM runtime AS test
+USER 0
+COPY backend/requirements-dev.txt ./
+RUN pip install --no-cache-dir --require-hashes -r requirements-dev.txt
+COPY backend/pyproject.toml ./
+COPY backend/tests/ ./tests/
+COPY scripts/ /app/scripts/
+ENV PYTEST_ADDOPTS="-p no:cacheprovider" RUFF_CACHE_DIR=/tmp/ruff-cache
+USER 1000:1000

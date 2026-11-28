@@ -1,0 +1,56 @@
+name: personal-learning-app
+
+services:
+  app:
+    build:
+      context: .
+      target: runtime
+    user: "${APP_UID:?Run scripts/init-local-env.py}:${APP_GID:?Run scripts/init-local-env.py}"
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      APP_ORIGIN: ${APP_ORIGIN:-http://localhost:18080}
+      POSTGRES_DB: ${POSTGRES_DB:-personal_learning}
+      APP_DB_USER: ${APP_DB_USER:-personal_learning}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Run scripts/init-local-env.py}
+      DB_HOST: db
+      DB_PORT: "5432"
+      KNOWLEDGE_EXPORT_DIR: /data/knowledge-export
+    ports:
+      - "127.0.0.1:18080:8000"
+    volumes:
+      - type: bind
+        source: ${KNOWLEDGE_EXPORT_HOST_DIR:?Run scripts/init-local-env.py}
+        target: /data/knowledge-export
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-personal_learning}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/init-local-env.py}
+      APP_DB_USER: ${APP_DB_USER:-personal_learning}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Run scripts/init-local-env.py}
+    volumes:
+      - db-data:/var/lib/postgresql
+      - type: bind
+        source: ./docker/postgres/init-app-db.sh
+        target: /docker-entrypoint-initdb.d/10-app-db.sh
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+volumes:
+  db-data:

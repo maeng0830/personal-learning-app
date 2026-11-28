@@ -1,0 +1,9 @@
+services:
+  app:
+    build:
+      target: test
+    ports: !override
+      - "127.0.0.1:18081:8000"
+    restart: "no"
+  db:
+    restart: "no"

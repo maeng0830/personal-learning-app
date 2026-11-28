@@ -1,0 +1,13 @@
+services:
+  app:
+    environment:
+      APP_ENV: development
+      APP_ORIGIN: http://localhost:5173
+    ports: !override
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - type: bind
+        source: ./backend/src
+        target: /app/backend/src
+        read_only: true
+    command: ["uvicorn", "personal_learning_app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--reload", "--no-proxy-headers", "--no-access-log"]
