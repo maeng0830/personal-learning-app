@@ -2,6 +2,7 @@ from alembic import context
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import NullPool
 
+from personal_learning_app.auth import Base
 from personal_learning_app.db import MIGRATION_LOCK_ID
 from personal_learning_app.settings import load_settings
 
@@ -23,7 +24,7 @@ try:
         connection.execute(text("SELECT pg_advisory_lock(:key)"), {"key": MIGRATION_LOCK_ID})
         connection.commit()
         try:
-            context.configure(connection=connection, target_metadata=None)
+            context.configure(connection=connection, target_metadata=Base.metadata)
             with context.begin_transaction():
                 context.run_migrations()
         finally:

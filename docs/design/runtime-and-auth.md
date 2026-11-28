@@ -4,7 +4,7 @@
 
 전체 흐름은 **설정 검사 → PostgreSQL 준비 → 명시적 migration → 앱 실행 → 로컬 관리자 초기 설정 → 브라우저 로그인 → 인증된 API 사용**입니다. DB나 브라우저가 재시작되어도 유효한 세션은 유지하며, 비밀번호 재설정과 로그아웃은 DB에서 세션 효력을 없앱니다.
 
-**작성일: 2026-11-28. 상태: 실행 기반 구현·로컬 검증 완료, 인증 구현 대기입니다.** 기반 패키지 설치·이미지 빌드·baseline·HTTP/DB 복구는 확인했습니다. 비밀번호·세션·로그인 계약과 Windows 브라우저·자동 시작은 아직 실행 검증하지 않았습니다. 실제 사용 명령과 확인 범위는 [운영 문서](../operations.md)를 따르며 2단계 전체 완료와 구분합니다.
+**작성일: 2026-11-28. 상태: 실행 기반과 로컬 관리자 초기 설정·재설정 구현, 로그인 API 구현 대기입니다.** 관리자 자격·세션 스키마와 CLI를 제공하며 로그인·세션 발급·시도 제한·브라우저 보호는 후속 작업입니다. 실제 사용 명령과 확인 범위는 [운영 문서](../operations.md)를 따르며 2단계 전체 완료와 구분합니다. Windows 브라우저·자동 시작은 미검증입니다.
 
 ## 1. 구현 범위와 선택 이유
 
@@ -34,7 +34,7 @@
 | SQLAlchemy / Alembic | `2.1.9` / `1.20.1` | Python 의존성 |
 | Psycopg | `psycopg[binary]==3.3.9` | Python 의존성 |
 | Pydantic / pydantic-settings | `2.14.4` / `2.16.3` | Python 의존성 |
-| 비밀번호 해시 | `pwdlib[argon2]==0.4.2` | 인증 구현 시 추가 |
+| 비밀번호 해시 | `pwdlib[argon2]==0.4.2` | 로컬 관리자 CLI와 비밀번호 검증 |
 | React / React DOM | 각각 `19.3.1` | npm 의존성 |
 | TypeScript / Vite | `6.0.3` / `8.4.0` | npm 개발 의존성 |
 | Vite React 플러그인 | `@vitejs/plugin-react==6.3.0` | npm 개발 의존성 |
@@ -50,11 +50,11 @@ Python 직접 의존성은 `backend/pyproject.toml`에 선언하고, 같은 Pyth
 
 이미지는 Docker Official Images의 Debian 계열을 사용합니다. 첫 구현에서 정확한 패치·배포판 태그의 존재와 빌드를 확인하고 `태그@sha256:digest`를 Dockerfile·Compose에 기록합니다. 이 문서에는 조회하지 않은 이미지 digest를 만들지 않습니다. `latest` 태그나 메이저 태그만으로 운영 이미지를 고정하지 않으며, 보안 패치 갱신은 검증 후 별도 변경으로 기록합니다. 테스트·린트 도구와 간접 의존성의 정확한 버전도 최초 잠금 생성 시 기록합니다.
 
-현재 Python `3.14.10-slim-bookworm`·Node `24.22.3-bookworm-slim`은 [Dockerfile](../../Dockerfile), PostgreSQL `18.7-bookworm`은 [Compose](../../compose.yaml)에 확인한 digest로 고정했습니다. 운영·개발 requirements와 npm 잠금으로 설치·빌드를 확인했으며, 인증 구현 시 추가할 pwdlib의 해시 성능·로그인 동작은 이 검증에 포함하지 않습니다.
+현재 Python `3.14.10-slim-bookworm`·Node `24.22.3-bookworm-slim`은 [Dockerfile](../../Dockerfile), PostgreSQL `18.7-bookworm`은 [Compose](../../compose.yaml)에 확인한 digest로 고정했습니다. 운영·개발 requirements와 npm 잠금으로 설치·빌드를 확인했습니다. pwdlib의 Argon2id 비용 측정은 운영 문서에 기록하며 브라우저 로그인 동작은 아직 검증하지 않았습니다.
 
 ## 3. 프로젝트 배치와 UI/API 경계
 
-첫 실행 기반에서 필요한 파일만 다음 구조로 추가합니다. 인증 파일과 인증 migration은 인증 작업에서 추가합니다.
+실행 기반과 로컬 관리자 관리에 필요한 현재 파일과 후속 인증 API의 위치를 아래에 구분합니다.
 
 ```text
 backend/
@@ -68,7 +68,7 @@ backend/
     api/
       health.py
       auth.py                 # 인증 작업에서 추가
-    auth.py                   # 비밀번호·세션·검증 로직
+    auth.py                   # 자격·세션 모델과 비밀번호·초기 설정·재설정
     admin.py                  # 로컬 초기 설정·재설정 진입점
   migrations/
   tests/
@@ -127,7 +127,7 @@ DB 최초 초기화 스크립트는 `APP_DB_USER`를 `NOSUPERUSER NOCREATEDB NOC
 - app 프로세스는 `APP_UID:APP_GID`로 실행하여 호스트 소유자의 `0700` export 폴더도 읽을 수 있게 합니다. 임의 UID로 실행한 뒤 원본 폴더를 `0777`로 열지 않습니다. 실제 Vault 폴더 소유자가 다르면 읽기 권한을 확인한 뒤 등록하고 기존 폴더를 자동 chown하지 않습니다.
 - DB 영속 볼륨은 PostgreSQL 18 Official Image의 `/var/lib/postgresql`에 연결합니다. 기본 `PGDATA`는 `/var/lib/postgresql/18/docker`이며 과거 버전의 `/var/lib/postgresql/data` mount 예시를 재사용하지 않습니다. [공식 이미지 설명](https://hub.docker.com/_/postgres)
 
-최초 실행과 스키마 업데이트는 **DB 시작·health 대기 → migration → app 시작** 순서입니다. DB health는 최대 60초 기다리고, 시간 초과·DB 시작 실패·migration 실패 시 후속 단계를 실행하지 않습니다. `run --no-deps` 자체는 DB 준비를 기다리는 용도로 사용하지 않습니다. 아래는 관리자 설정까지 구현될 2단계 전체의 흐름이며, 현재 버전에서는 마지막 관리자 초기 설정 명령을 아직 제공하지 않습니다. 현재 실행 명령은 운영 문서를 따릅니다. subshell의 `set -e`로 실패 시 다음 명령을 중단하며 호출한 대화형 셸에는 옵션을 남기지 않습니다. [Compose 대기 옵션](https://docs.docker.com/reference/cli/docker/compose/up/)
+최초 실행과 스키마 업데이트는 **DB 시작·health 대기 → migration → app 시작** 순서입니다. DB health는 최대 60초 기다리고, 시간 초과·DB 시작 실패·migration 실패 시 후속 단계를 실행하지 않습니다. `run --no-deps` 자체는 DB 준비를 기다리는 용도로 사용하지 않습니다. 아래는 로컬 관리자 초기 설정까지의 흐름입니다. 마지막 명령은 사용자가 TTY에서 명시적으로 실행하며 자동 기동 절차에 넣지 않습니다. 현재 실행 명령은 운영 문서를 따릅니다. subshell의 `set -e`로 실패 시 다음 명령을 중단하며 호출한 대화형 셸에는 옵션을 남기지 않습니다. [Compose 대기 옵션](https://docs.docker.com/reference/cli/docker/compose/up/)
 
 ```bash
 (
@@ -147,7 +147,7 @@ Compose의 시작 순서 제어는 초기 시작을 돕는 기능입니다. 실�
 
 ## 6. DB·migration·상태 확인
 
-Alembic만 스키마를 변경하며 `metadata.create_all()`을 운영 시작 경로에서 호출하지 않습니다. 첫 실행 기반에서는 연결·revision 기반과 빈 baseline을 구성하고, 인증 테이블은 인증 구현 migration에서 추가합니다. 미래 지식·퀴즈·LLM 테이블은 미리 생성하지 않습니다.
+Alembic만 스키마를 변경하며 `metadata.create_all()`을 운영 시작 경로에서 호출하지 않습니다. 빈 baseline에 이어 `0002_admin_credentials`에서 관리자 자격과 세션 테이블을 추가합니다. 로그인 시도 제한 테이블은 로그인 API 구현에서 추가하며 미래 지식·퀴즈·LLM 테이블은 미리 생성하지 않습니다. 모델의 metadata는 migration 비교에 사용하며 기동 시 테이블·관리자 행을 생성하지 않습니다.
 
 동시에 실행된 migration 명령은 같은 PostgreSQL advisory lock을 획득한 한 연결에서 순차 처리합니다. 잠금 대기는 최대 30초이며 실패하면 명령을 실패로 종료합니다. Alembic에 전달한 동일 연결에서 잠금을 유지하고, 트랜잭션이 끝나도 연결 수명 동안 보호되는 session advisory lock을 사용합니다. 소스의 migration head는 하나로 유지합니다.
 
@@ -166,6 +166,8 @@ health 응답은 `{"status":"ok"}` 또는 `{"status":"unavailable","code":"DATAB
 
 아래 시각은 모두 PostgreSQL `TIMESTAMPTZ`·UTC입니다. 관리자와 로그인 제한은 각각 하나의 행만 허용합니다.
 
+현재 `admin_credentials`와 `admin_sessions`는 구현했으며 `auth_login_limits`와 아래 세션 발급·조회·로그아웃 로직은 다음 작업의 계약입니다. 세션 테이블은 비밀번호 재설정의 전체 세션 삭제에 사용합니다.
+
 | 테이블 | 주요 필드·제약 | 책임 |
 |---|---|---|
 | `admin_credentials` | `id SMALLINT PRIMARY KEY CHECK (id = 1)`, `password_hash TEXT NOT NULL`, `credential_version BIGINT NOT NULL CHECK (credential_version > 0)`, `created_at`, `updated_at` | 관리자 1명. 행이 없으면 미설정 |
@@ -182,7 +184,7 @@ health 응답은 `{"status":"ok"}` 또는 `{"status":"unavailable","code":"DATAB
 
 비밀번호는 15~128 Unicode 코드 포인트, UTF-8 최대 1024 bytes로 제한합니다. 문자 종류 조합을 강제하지 않고 공백·한글·붙여넣기를 허용합니다. 입력을 trim·Unicode 정규화하거나 잘라 저장하지 않습니다. 관리자 초기 설정과 로그인에 같은 최대 길이 검증을 적용합니다.
 
-해시는 `pwdlib`의 Argon2id를 사용합니다. 초기 비용은 메모리 65536 KiB·반복 3·병렬도 4로 정하고 salt·알고리즘·비용이 포함된 PHC 문자열을 저장합니다. 실제 해시 시간과 메모리는 인증 구현 때 컨테이너에서 측정합니다. 기동 시 매번 해시하거나 임의로 비용을 낮추지 않으며, 변경이 필요하면 측정 근거와 함께 조정합니다. [FastAPI의 pwdlib·Argon2 안내](https://fastapi.tiangolo.com/tutorial/security/oauth2-jwt/)
+해시는 `pwdlib`의 Argon2id를 사용합니다. 초기 비용은 메모리 65536 KiB·반복 3·병렬도 4로 정하고 salt·알고리즘·비용이 포함된 PHC 문자열을 저장합니다. 현재 비용의 컨테이너 측정 결과는 운영 문서에 기록합니다. 기동 시 매번 해시하거나 임의로 비용을 낮추지 않으며, 변경이 필요하면 측정 근거와 함께 조정합니다. [FastAPI의 pwdlib·Argon2 안내](https://fastapi.tiangolo.com/tutorial/security/oauth2-jwt/)
 
 `python -m personal_learning_app.admin init`은 TTY에서 두 번 숨김 입력받고 관리자 행이 없을 때만 삽입합니다. 동시 초기 설정은 PK 제약으로 한 번만 성공하고, 이미 설정됐으면 오류로 종료합니다. CLI는 비밀번호 인자·환경변수·파일·비대화형 stdin 입력을 지원하지 않습니다. 이미지·migration·컨테이너 재시작에서 이 명령을 자동 실행하지 않습니다.
 

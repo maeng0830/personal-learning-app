@@ -32,7 +32,13 @@ def test_migration_is_explicit_idempotent_and_readiness_is_read_only(
     ) as client:
         assert client.get("/health/ready").status_code == 200
         assert client.get("/health/ready").status_code == 200
-    assert inspect(migrated_engine).get_table_names() == ["alembic_version"]
+    assert set(inspect(migrated_engine).get_table_names()) == {
+        "admin_credentials",
+        "admin_sessions",
+        "alembic_version",
+    }
+    with migrated_engine.connect() as connection:
+        assert connection.execute(text("SELECT count(*) FROM admin_credentials")).scalar_one() == 0
     with migrated_engine.begin() as connection:
         connection.execute(text("UPDATE alembic_version SET version_num = 'future_revision'"))
     with TestClient(
