@@ -4,7 +4,7 @@
 
 전체 흐름은 **설정 검사 → PostgreSQL 준비 → 명시적 migration → 앱 실행 → 로컬 관리자 초기 설정 → 브라우저 로그인 → 인증된 API 사용**입니다. DB나 브라우저가 재시작되어도 유효한 세션은 유지하며, 비밀번호 재설정과 로그아웃은 DB에서 세션 효력을 없앱니다.
 
-**작성일: 2026-11-28. 상태: 구현 전 검토용 설계입니다.** 아래 버전과 명령은 구현 목표입니다. 패키지 설치·이미지 빌드·migration·로그인·Windows 브라우저 접속은 아직 검증하지 않았습니다. 이 문서를 작성했다고 2단계 전체가 완료된 것은 아닙니다.
+**작성일: 2026-11-28. 상태: 실행 기반 구현·로컬 검증 완료, 인증 구현 대기입니다.** 기반 패키지 설치·이미지 빌드·baseline·HTTP/DB 복구는 확인했습니다. 비밀번호·세션·로그인 계약과 Windows 브라우저·자동 시작은 아직 실행 검증하지 않았습니다. 실제 사용 명령과 확인 범위는 [운영 문서](../operations.md)를 따르며 2단계 전체 완료와 구분합니다.
 
 ## 1. 구현 범위와 선택 이유
 
@@ -36,7 +36,7 @@
 | Pydantic / pydantic-settings | `2.14.4` / `2.16.3` | Python 의존성 |
 | 비밀번호 해시 | `pwdlib[argon2]==0.4.2` | 인증 구현 시 추가 |
 | React / React DOM | 각각 `19.3.1` | npm 의존성 |
-| TypeScript / Vite | `7.0.2` / `8.4.0` | npm 개발 의존성 |
+| TypeScript / Vite | `6.0.3` / `8.4.0` | npm 개발 의존성 |
 | Vite React 플러그인 | `@vitejs/plugin-react==6.3.0` | npm 개발 의존성 |
 | Python 잠금 생성 도구 | `pip-tools==7.7.0` | 개발·잠금 생성 환경만 사용 |
 
@@ -44,9 +44,13 @@ Python은 최신 기능 계열을 바로 도입하기보다 3.14 계열로 시�
 
 라이브러리의 시작 버전은 공식 PyPI·npm 메타데이터에서 확인한 값입니다. **버전 공개 여부와 요구 조건 확인은 조합 전체의 호환성 검증을 의미하지 않습니다.** 첫 구현에서 해당 Python·Node 환경으로 설치·테스트·빌드를 수행합니다. 충돌이 있으면 실패한 패키지와 지원 조건을 기록하고 필요한 버전만 조정합니다. 임의의 최신 버전으로 전체를 올리지 않습니다.
 
+첫 기반 구현에서는 `typescript-eslint@8.74.0`의 지원 범위가 `typescript >=4.8.4 <6.1.0`이어서 TypeScript를 7.0.2에서 6.0.3으로 조정했습니다. [공식 패키지 메타데이터](https://registry.npmjs.org/typescript-eslint/8.74.0)를 근거로 하며 Node 24에서 타입·린트·빌드를 확인했습니다. Starlette 1.10의 테스트 클라이언트는 HTTPX2를 권장하므로 개발 의존성은 `httpx2==2.16.2`를 사용합니다. [Starlette TestClient 안내](https://starlette.dev/testclient/)
+
 Python 직접 의존성은 `backend/pyproject.toml`에 선언하고, 같은 Python 환경에서 `pip-compile --generate-hashes`로 운영·개발용 requirements 잠금 파일을 생성합니다. 설치는 해시 검증을 사용하고 개발 잠금도 운영 버전과 맞춥니다. 프론트엔드는 npm과 `package-lock.json`, 설치 명령 `npm ci`를 사용합니다. 잠금 파일은 Git에서 관리하고 컨테이너 빌드·CI 중 재생성하지 않습니다. `pip-tools`는 앱 실행 의존성에 넣지 않습니다.
 
 이미지는 Docker Official Images의 Debian 계열을 사용합니다. 첫 구현에서 정확한 패치·배포판 태그의 존재와 빌드를 확인하고 `태그@sha256:digest`를 Dockerfile·Compose에 기록합니다. 이 문서에는 조회하지 않은 이미지 digest를 만들지 않습니다. `latest` 태그나 메이저 태그만으로 운영 이미지를 고정하지 않으며, 보안 패치 갱신은 검증 후 별도 변경으로 기록합니다. 테스트·린트 도구와 간접 의존성의 정확한 버전도 최초 잠금 생성 시 기록합니다.
+
+현재 Python `3.14.10-slim-bookworm`·Node `24.22.3-bookworm-slim`은 [Dockerfile](../../Dockerfile), PostgreSQL `18.7-bookworm`은 [Compose](../../compose.yaml)에 확인한 digest로 고정했습니다. 운영·개발 requirements와 npm 잠금으로 설치·빌드를 확인했으며, 인증 구현 시 추가할 pwdlib의 해시 성능·로그인 동작은 이 검증에 포함하지 않습니다.
 
 ## 3. 프로젝트 배치와 UI/API 경계
 
@@ -94,13 +98,13 @@ Compose 루트 `.env`는 Compose가 읽어 필요한 변수만 각 서비스에 
 | 설정 | 기본값·형식 | 검증·적용 |
 |---|---|---|
 | `APP_ENV` | `production`, `development`, `test` 중 하나, 기본 `production` | 개발 기능·오류 노출 범위 구분 |
-| `APP_ORIGIN` | 기본 `http://localhost:18080` | 경로·사용자 정보·query 없는 단일 Origin. 현재는 loopback 호스트만 허용. 환경별 정확한 포트 포함 |
+| `APP_ORIGIN` | 기본 `http://localhost:18080` | 경로·사용자 정보·query 없는 단일 Origin. 현재 `localhost`·`127.0.0.1`만 허용. 호스트 대소문자·기본 포트·끝 `/`는 브라우저 Origin 형식으로 정규화 |
 | `POSTGRES_DB` | `personal_learning` | 앱 전용 DB 이름. app·db에 동일 값 전달 |
 | `POSTGRES_USER` | `postgres` | DB 컨테이너 초기화·로컬 DB 관리에만 사용. app에 전달하지 않음 |
 | `POSTGRES_PASSWORD` | 필수 비밀값, 기본값 없음 | DB 초기 관리 role의 비밀번호. db에만 전달 |
 | `APP_DB_USER` | `personal_learning` | 앱과 migration의 전용 접속 role. app과 DB 최초 초기화에 전달 |
-| `APP_DB_PASSWORD` | 필수 비밀값, 기본값 없음 | 앱 전용 role의 비밀번호. 빈 값·예제값 상태로 운영 시작 금지 |
-| `DB_HOST` / `DB_PORT` | Compose에서 `db` / `5432` | 호스트 개발에서 명시적으로 변경 |
+| `APP_DB_PASSWORD` | 필수 비밀값, 기본값 없음 | 앱 전용 role의 비밀번호. 빈 값·예제값·개행·NUL 금지 |
+| `DB_HOST` / `DB_PORT` | Compose에서 `db` / `5432` | 개발 API도 컨테이너에서 같은 서비스 이름으로 연결. DB 호스트 포트 공개 없음 |
 | `APP_UID` / `APP_GID` | Compose용 호스트 사용자 UID/GID | 설치 시 `id -u`, `id -g`로 확인한 값을 사용. app은 UID 0으로 실행 금지 |
 | `KNOWLEDGE_EXPORT_HOST_DIR` | Compose용 호스트 폴더 | 앱에 경로 원문 전달 불필요. 처음에는 비어 있는 로컬 폴더 사용 |
 | `KNOWLEDGE_EXPORT_DIR` | 컨테이너 내부 `/data/knowledge-export` | 존재하는 디렉터리인지 검사. 읽기 전용 mount. 빈 폴더 허용 |
@@ -123,7 +127,7 @@ DB 최초 초기화 스크립트는 `APP_DB_USER`를 `NOSUPERUSER NOCREATEDB NOC
 - app 프로세스는 `APP_UID:APP_GID`로 실행하여 호스트 소유자의 `0700` export 폴더도 읽을 수 있게 합니다. 임의 UID로 실행한 뒤 원본 폴더를 `0777`로 열지 않습니다. 실제 Vault 폴더 소유자가 다르면 읽기 권한을 확인한 뒤 등록하고 기존 폴더를 자동 chown하지 않습니다.
 - DB 영속 볼륨은 PostgreSQL 18 Official Image의 `/var/lib/postgresql`에 연결합니다. 기본 `PGDATA`는 `/var/lib/postgresql/18/docker`이며 과거 버전의 `/var/lib/postgresql/data` mount 예시를 재사용하지 않습니다. [공식 이미지 설명](https://hub.docker.com/_/postgres)
 
-최초 실행과 스키마 업데이트는 **DB 시작·health 대기 → migration → app 시작** 순서입니다. DB health는 최대 60초 기다리고, 시간 초과·DB 시작 실패·migration 실패 시 후속 단계를 실행하지 않습니다. `run --no-deps` 자체는 DB 준비를 기다리는 용도로 사용하지 않습니다. 아래는 구현할 명령 형태이며 아직 실행 가능한 설치 안내가 아닙니다. subshell의 `set -e`로 실패 시 다음 명령을 중단하며 호출한 대화형 셸에는 옵션을 남기지 않습니다. [Compose 대기 옵션](https://docs.docker.com/reference/cli/docker/compose/up/)
+최초 실행과 스키마 업데이트는 **DB 시작·health 대기 → migration → app 시작** 순서입니다. DB health는 최대 60초 기다리고, 시간 초과·DB 시작 실패·migration 실패 시 후속 단계를 실행하지 않습니다. `run --no-deps` 자체는 DB 준비를 기다리는 용도로 사용하지 않습니다. 아래는 관리자 설정까지 구현될 2단계 전체의 흐름이며, 현재 버전에서는 마지막 관리자 초기 설정 명령을 아직 제공하지 않습니다. 현재 실행 명령은 운영 문서를 따릅니다. subshell의 `set -e`로 실패 시 다음 명령을 중단하며 호출한 대화형 셸에는 옵션을 남기지 않습니다. [Compose 대기 옵션](https://docs.docker.com/reference/cli/docker/compose/up/)
 
 ```bash
 (
@@ -236,7 +240,7 @@ Origin·입력 형식 검증 후 `auth_login_limits` 행을 생성 또는 잠그
 
 ## 10. 관측·백업과 복구 경계
 
-stdout/stderr에 시각·레벨·요청 ID·경로·상태·처리 시간·오류 코드를 포함한 구조화 로그를 남깁니다. 비밀번호·Cookie·Set-Cookie·Authorization·CSRF 토큰·접속 URL·요청 body·개인 지식 원문은 기록하지 않습니다. 오류 응답에 설정 객체나 DB 예외 원문을 전달하지 않습니다. 앱 시작 실패·DB 미준비·schema 미준비를 서로 구분합니다.
+stdout/stderr에 시각·레벨·요청 ID·경로·상태·처리 시간·오류 코드를 포함한 구조화 로그를 남깁니다. 예외의 종류와 스택 위치(파일·줄 번호·함수 이름)는 기록하되 예외 메시지·지역변수·소스 본문은 제외합니다. 비밀번호·Cookie·Set-Cookie·Authorization·CSRF 토큰·접속 URL·요청 body·개인 지식 원문은 기록하지 않습니다. 오류 응답에 설정 객체나 DB 예외 원문을 전달하지 않습니다. 앱 시작 실패·DB 미준비·schema 미준비를 서로 구분합니다.
 
 기반 단계에서 `pg_dump`의 custom format으로 앱 DB 전체를 백업하고 별도 Compose 프로젝트·볼륨의 격리 DB에 복원합니다. 백업은 인증·학습·작업·비용을 포함한 개인 자료이며 Git에 넣지 않습니다. 비밀번호는 명령행 문자열에 넣지 않고 기존 DB 컨테이너의 접속 환경을 사용합니다. 실패 시 불완전한 파일을 성공 백업으로 표시하지 않습니다.
 
@@ -259,7 +263,7 @@ CI는 실제 실행 코드와 함께 구성합니다. Python은 Ruff 검사·pyt
 
 이 단계의 테스트는 실제 Vault·LLM 키 없이 실행합니다. 최소 실행 기반을 통과해도 인증·백업·Windows 접근 검증이 남아 있으면 2단계를 완료로 표시하지 않습니다. Windows 브라우저와 재부팅 검증을 실행할 수 없으면 서버 측 근거와 미검증 항목을 분리하여 보고합니다.
 
-## 12. 이번 문서 작성에서 확인한 환경
+## 12. 설계 초안 작성 시 확인한 환경
 
 다음은 호스트 명령으로 확인한 상태이며 위 앱 구성의 실행 성공을 의미하지 않습니다.
 
@@ -269,10 +273,10 @@ CI는 실제 실행 코드와 함께 구성합니다. Python은 Ruff 검사·pyt
 | 호스트 Node.js | `v22.22.3` |
 | Docker 클라이언트·서버 | 모두 `29.1.3`. 제한된 실행 환경에서는 소켓 권한 오류가 있었고, 승인된 읽기 전용 조회에서는 서버 연결 확인 |
 | Docker Compose | `v5.0.0` |
-| 애플리케이션 | 소스·실행 설정·잠금 파일 미구현 |
+| 애플리케이션 | 설계 초안 당시 미구현. 이후 실행 기반·설정·잠금 파일을 구현하고 로컬 검증 |
 | Windows↔WSL 브라우저·자동 시작 | 미검증 |
 
-설계와 실제 환경의 차이는 컨테이너·프로젝트 전용 개발 환경으로 해결합니다. 이 문서 작성 중 호스트 Python·Node·Docker 설정을 변경하거나 패키지·이미지를 설치하지 않았습니다.
+설계와 실제 환경의 차이는 컨테이너·프로젝트 전용 개발 환경으로 해결했습니다. 호스트 Python·Node·Docker 설정은 변경하지 않았으며 앱 의존성 설치·빌드는 컨테이너에서 수행했습니다. 실행 기반 검증 결과와 남은 인증·운영 항목은 운영 문서에서 관리합니다.
 
 ## 공식 기술 자료
 

@@ -1,0 +1,140 @@
+# 로컬 실행과 개발·검증
+
+이 문서는 WSL에서 `personal-learning-app`의 실행 기반을 설치하고, DB 스키마를 적용한 뒤 로컬 브라우저로 연결하는 절차를 설명합니다. 시작 순서는 **비밀 설정 생성 → 이미지 빌드 → DB 준비 대기 → migration → 앱 실행**입니다. 설정·보호 경계는 [실행·인증 설계](design/runtime-and-auth.md), 기능별 진행 상태는 [구현 계획](implementation-plan.md)을 따릅니다.
+
+현재 제공하는 것은 React 시작 화면, FastAPI health API, 전용 PostgreSQL과 migration 기반입니다. 관리자 초기 설정·로그인·퀴즈·지식 가져오기는 후속 작업입니다. 현재 DB에는 baseline revision만 생성되며 실제 개인 학습 데이터를 넣는 단계가 아닙니다.
+
+## 1. 실행 조건
+
+- WSL2 Ubuntu에서 Docker Engine에 접근할 수 있어야 합니다. Docker Compose의 `!override` 병합 태그 지원이 필요하며 확인한 버전은 Docker `29.1.3`, Compose `v5.0.0`입니다.
+- 설정 생성 도구는 WSL의 일반 사용자로 실행합니다. 호스트 Python 3.10 이상이면 충분하며 앱의 Python 3.14는 컨테이너 안에서 실행합니다.
+- 앱 기본 포트는 `127.0.0.1:18080`, 개발 API는 `127.0.0.1:8000`, Vite는 `127.0.0.1:5173`입니다. 격리 검증 스크립트는 `127.0.0.1:18081`을 사용하므로 해당 포트가 비어 있어야 합니다.
+- 기존 PostgreSQL·Redis를 재사용하지 않습니다. 앱 DB에는 호스트 포트를 공개하지 않습니다.
+
+모든 명령은 저장소 루트에서 실행합니다. Docker 소켓에 접근할 수 없으면 Docker/WSL 실행 환경을 먼저 확인합니다. 이 프로젝트의 설치 도구는 호스트 Docker 권한·WSL 자동 시작·방화벽·시스템 Python을 변경하지 않습니다.
+
+## 2. 최초 설정과 기동
+
+```bash
+python3 scripts/init-local-env.py
+docker compose build app
+```
+
+설정 도구는 새 `.env` 파일에 DB 관리용·앱용 무작위 비밀번호와 현재 사용자의 UID/GID를 기록합니다. 비밀번호는 출력하지 않으며 파일 권한은 `0600`입니다. `.local/knowledge-export/`를 비어 있는 개발용 export 폴더로 만들고 새 개인 디렉터리 권한을 `0700`으로 제한합니다. 기존 `.env`를 발견하면 덮어쓰지 않고 실패합니다. `.env`와 `.local/`은 Git 및 이미지 빌드 컨텍스트에서 제외합니다.
+
+이어 다음 순서로 실행합니다.
+
+```bash
+(
+  set -e
+  docker compose up -d --wait --wait-timeout 60 db
+  docker compose run --rm --no-deps app alembic upgrade head
+  docker compose up -d --wait --wait-timeout 60 app
+)
+```
+
+DB health 대기나 migration이 실패하면 이후 명령은 실행하지 않습니다. `run --no-deps`만으로 DB 준비가 보장되는 것은 아닙니다. 앱 시작은 관리자 비밀번호 생성·스키마 변경·LLM 호출을 수행하지 않습니다. 이 버전에서는 관리자 초기 설정 명령을 실행하지 않습니다.
+
+브라우저의 목표 주소는 `http://localhost:18080`입니다. WSL 안에서는 다음 명령으로 서버 응답을 확인할 수 있습니다.
+
+```bash
+curl --fail http://localhost:18080/health/live
+curl --fail http://localhost:18080/health/ready
+```
+
+둘 다 `{"status":"ok"}`를 반환하면 프로세스와 DB 스키마가 준비된 상태입니다. Windows 브라우저에서 실제 페이지가 열리는지는 해당 PC에서 별도로 확인해야 합니다.
+
+## 3. 중지·재개·업데이트
+
+```bash
+docker compose stop
+docker compose up -d --wait --wait-timeout 60
+```
+
+`stop`은 컨테이너와 데이터를 보존하며 명시적으로 중지한 상태를 유지합니다. `up`은 기존 컨테이너를 재개합니다. Docker 데몬이 다시 시작될 때는 `restart: unless-stopped`가 기존 서비스를 복구하지만, 삭제한 컨테이너를 새로 만들거나 migration을 대신하지 않습니다.
+
+업데이트는 앱을 중지한 뒤 새 코드를 빌드하고 DB 준비·migration·앱 시작 순서로 진행합니다. 사용자 데이터를 보관하는 단계부터는 검증한 백업을 먼저 확보해야 합니다. 현재는 인증·백업·격리 복원 작업이 남아 있으므로 개인 데이터 운영 준비 완료로 취급하지 않습니다.
+
+```bash
+(
+  set -e
+  docker compose stop app
+  docker compose build app
+  docker compose up -d --wait --wait-timeout 60 db
+  docker compose run --rm --no-deps app alembic upgrade head
+  docker compose up -d --wait --wait-timeout 60 app
+)
+```
+
+중지·빌드·DB 준비 대기·migration 중 하나라도 실패하면 후속 단계를 실행하지 않습니다. migration 실패 시 자동 downgrade·DB 초기화·볼륨 삭제를 하지 않습니다. DB 스키마가 바뀐 뒤 구버전 이미지만 실행하는 것을 복구 절차로 사용하지 않습니다. 운영 DB를 보존하려면 `docker compose down --volumes`를 실행하지 않습니다.
+
+## 4. 개발 환경
+
+개발도 API와 DB는 Compose 안에서 연결합니다. 테스트용 설정은 개발·운영 DB를 분리하기 위해 사용하고, 개발 API에는 `APP_ENV=development`를 적용합니다. `.env.test`가 없을 때 한 번 생성합니다.
+
+```bash
+python3 scripts/init-local-env.py --test
+docker compose --env-file .env.test -p personal-learning-app-dev -f compose.yaml -f compose.dev.yaml build app
+(
+  set -e
+  docker compose --env-file .env.test -p personal-learning-app-dev -f compose.yaml -f compose.dev.yaml up -d --wait --wait-timeout 60 db
+  docker compose --env-file .env.test -p personal-learning-app-dev -f compose.yaml -f compose.dev.yaml run --rm --no-deps app alembic upgrade head
+  docker compose --env-file .env.test -p personal-learning-app-dev -f compose.yaml -f compose.dev.yaml up -d --wait --wait-timeout 60 app
+)
+```
+
+프론트엔드는 별도 WSL 터미널에서 실행합니다. nvm을 사용한다면 `frontend/.nvmrc`의 Node 버전으로 맞춥니다.
+
+```bash
+cd frontend
+nvm install
+nvm use
+npm ci
+npm run dev
+```
+
+`http://localhost:5173`에서 개발 화면을 엽니다. Vite는 `/api`, `/health`를 `127.0.0.1:8000`의 API로 proxy하며 브라우저의 Origin을 바꾸지 않습니다. CORS 예외나 DB 포트 공개를 추가할 필요가 없습니다. 백엔드 소스는 읽기 전용 bind mount로 연결하고 reload합니다. 의존성·migration·이미지 파일이 바뀌면 이미지를 다시 빌드합니다.
+
+## 5. 로컬 검증과 CI
+
+```bash
+bash scripts/check-runtime.sh
+```
+
+이 스크립트를 GitHub Actions에서도 동일하게 실행합니다. `.env.test`가 없으면 새 비밀값으로 생성하고, 실행마다 `pla-test-runtime-...`이라는 별도 Compose 프로젝트를 만듭니다. 테스트 DB 이름은 `pla_test_`로 제한하며 테스트용 export 경로·읽기 전용 mount·관리용 비밀번호 미전달을 확인한 후 시작합니다.
+
+검증 범위는 다음과 같습니다.
+
+- 잠금 파일 기반 설치, React 타입 검사·린트·빌드, Python Ruff 검사·형식 검사
+- 설정·Origin·비밀값 비노출·예외 로그·정적 경로 분리·설정 파일 보존에 대한 단위 테스트
+- 실제 PostgreSQL의 미적용 스키마 차단·baseline 멱등성·advisory lock·제한된 앱 role·연결 풀 복구
+- HTTP 앱 기동·liveness/readiness·미구현 API와 asset의 404·비루트 사용자·export 쓰기 차단
+- DB 중단 시 readiness 503·liveness 200, 재기동 후 앱을 재시작하지 않는 연결 복구
+
+성공·실패와 관계없이 스크립트가 만든 프로젝트의 컨테이너·네트워크·볼륨만 정리합니다. 빌드 이미지와 로컬 `.env.test`는 남깁니다. 통합 테스트는 해당 격리 DB의 `public` 스키마를 초기화하므로 개인 데이터를 담은 DB에 직접 실행하지 않습니다. 실제 Vault·LLM 키·유료 호출은 사용하지 않습니다.
+
+## 6. 상태 확인과 문제 구분
+
+```bash
+docker compose ps
+docker compose logs --tail 100 app db
+```
+
+| 증상 | 확인할 내용 |
+|---|---|
+| 앱 시작 전 설정 오류 | 필수 비밀값·예제 비밀번호·Origin 형식·export 폴더 존재 및 읽기 권한 확인. 오류 메시지에는 입력값 대신 필드 이름만 표시 |
+| `DATABASE_UNAVAILABLE` | DB health·컨테이너 상태와 접속 설정 확인. DB 복구 후 readiness를 다시 조회 |
+| `SCHEMA_NOT_READY` | 실행 이미지와 Alembic revision 일치 여부 확인 후 정식 migration 절차 수행 |
+| DB 초기화 실패 | `db` 로그 확인. 초기화 스크립트는 빈 볼륨에서만 실행하므로 재시작이나 환경변수 수정만으로 비밀번호가 바뀌었다고 간주하지 않음 |
+| 시작 화면은 열리지만 연결 실패 | `/health/live`와 `/health/ready`를 구분. 연결 확인은 10초 후 중단하고 재시도 버튼 표시. 새로고침은 상태 조회만 수행 |
+| Windows에서만 연결 실패 | WSL 내부 HTTP 확인 결과와 Windows↔WSL 네트워크·자동 시작을 구분하여 확인 |
+
+예외 로그에는 `exception_type`과 `stack`의 파일·줄 번호·함수 이름을 남기며 예외 메시지·지역변수·소스 본문은 제외합니다. 로그에는 비밀번호·세션/CSRF 토큰·인증 헤더·요청 body·접속 URL 원문을 남기지 않습니다. 설정·로그·DB 백업·개인 export를 PR이나 공개 사이트에 첨부하지 않습니다.
+
+## 7. 검증 기록과 남은 항목
+
+2026-11-28 WSL 환경에서 `scripts/check-runtime.sh`의 프론트엔드 검사·빌드, 단위 테스트 30개·PostgreSQL 통합 테스트 5개, 앱 기동·DB 중단/복구·비루트/읽기 전용 경계를 확인했습니다. 테스트 도구와 Node가 없는 `runtime` 이미지도 별도 테스트 프로젝트에서 UI·실제 JS asset·readiness를 제공하는 것을 확인했습니다. 개발 Compose와 Node 24 컨테이너의 Vite를 연결하여 소스 변환·동일 Origin API proxy도 확인했습니다.
+
+별도 모의 검증으로 업데이트의 각 단계 실패 시 후속 명령 중단과 정상 실행 순서를 확인했습니다. 연결 확인의 성공·통신 실패·10초 초과·화면 해제·늦은 응답은 임시 Node 테스트에서 확인했으며 실제 브라우저 검증은 포함하지 않습니다.
+
+Windows 브라우저 접속·재부팅 후 자동 시작, 관리자 초기 설정·인증, DB 백업·격리 복원, 실제 Vault 연동은 아직 검증하지 않았습니다. 해당 기능의 구현과 실제 확인 후 이 문서를 갱신합니다.
