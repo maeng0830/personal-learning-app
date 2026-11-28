@@ -1,10 +1,63 @@
 import { useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
 
 type Status = 'loading' | 'ready' | 'unavailable'
+type SessionInfo =
+  | { authenticated: false; admin_configured: boolean }
+  | { authenticated: true; admin_configured: true; csrf_token: string; expires_at: string }
+
+class AuthRequestError extends Error {
+  status: number
+
+  constructor(response: Response) {
+    const messages: Record<number, string> = {
+      401: '비밀번호를 확인하거나 다시 로그인해 주세요.',
+      403: '요청을 확인하지 못했습니다. 새로고침한 뒤 다시 시도해 주세요.',
+      422: '비밀번호 길이와 입력 형식을 확인해 주세요.',
+      429: '로그인 시도가 많습니다. 잠시 후 다시 시도해 주세요.',
+    }
+    const seconds = Number(response.headers.get('Retry-After'))
+    const message = response.status === 429 && Number.isInteger(seconds) && seconds > 0 && seconds <= 300
+      ? `${seconds}초 후 다시 로그인해 주세요.`
+      : messages[response.status] ?? '서버에 연결하지 못했습니다. 잠시 후 다시 확인해 주세요.'
+    super(message)
+    this.status = response.status
+  }
+}
+
+async function authRequest(path: string, options: RequestInit = {}): Promise<Response> {
+  const response = await fetch(`/api/v1/auth${path}`, {
+    ...options, credentials: 'same-origin', cache: 'no-store',
+    signal: options.signal ?? AbortSignal.timeout(10_000),
+  })
+  if (!response.ok) throw new AuthRequestError(response)
+  return response
+}
+
+function parseSession(value: unknown): SessionInfo {
+  if (typeof value === 'object' && value !== null && 'authenticated' in value &&
+      'admin_configured' in value && typeof value.admin_configured === 'boolean') {
+    if (value.authenticated === false) {
+      return { authenticated: false, admin_configured: value.admin_configured }
+    }
+    if (value.authenticated === true && value.admin_configured &&
+        'csrf_token' in value && typeof value.csrf_token === 'string' &&
+        'expires_at' in value && typeof value.expires_at === 'string' &&
+        Number.isFinite(Date.parse(value.expires_at))) {
+      return { authenticated: true, admin_configured: true,
+        csrf_token: value.csrf_token, expires_at: value.expires_at }
+    }
+  }
+  throw new Error('Invalid session response')
+}
 
 export default function App() {
   const [status, setStatus] = useState<Status>('loading')
+  const [session, setSession] = useState<SessionInfo | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
 
   useEffect(() => {
     const controller = new AbortController()
@@ -12,16 +65,15 @@ export default function App() {
       setStatus('unavailable')
       controller.abort()
     }, 10_000)
-    fetch('/health/ready', { signal: controller.signal, cache: 'no-store' })
+    authRequest('/session', { signal: controller.signal })
       .then(async (response) => {
-        const body: unknown = await response.json()
-        const ready = response.ok && typeof body === 'object' && body !== null &&
-          'status' in body && body.status === 'ok'
-        if (!controller.signal.aborted) setStatus(ready ? 'ready' : 'unavailable')
+        const info = parseSession(await response.json())
+        if (!controller.signal.aborted) {
+          setSession(info)
+          setStatus('ready')
+        }
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setStatus('unavailable')
-      })
+      .catch(() => { if (!controller.signal.aborted) setStatus('unavailable') })
       .finally(() => window.clearTimeout(timeoutId))
     return () => {
       window.clearTimeout(timeoutId)
@@ -29,15 +81,83 @@ export default function App() {
     }
   }, [attempt])
 
+  useEffect(() => {
+    if (!session?.authenticated) return
+    const timeoutId = window.setTimeout(() => {
+      setSession({ authenticated: false, admin_configured: true })
+      setPassword('')
+      setMessage('로그인 유효 기간이 끝났습니다. 다시 로그인해 주세요.')
+    }, Math.max(0, Date.parse(session.expires_at) - Date.now()))
+    return () => window.clearTimeout(timeoutId)
+  }, [session])
+
+  useEffect(() => {
+    function recheck() {
+      if (!busy && document.visibilityState === 'visible') {
+        setStatus('loading')
+        setMessage('')
+        setAttempt((current) => current + 1)
+      }
+    }
+    window.addEventListener('focus', recheck)
+    document.addEventListener('visibilitychange', recheck)
+    return () => {
+      window.removeEventListener('focus', recheck)
+      document.removeEventListener('visibilitychange', recheck)
+    }
+  }, [busy])
+
   function retry() {
     setStatus('loading')
+    setMessage('')
     setAttempt((current) => current + 1)
   }
 
-  const messages = {
-    loading: '연결을 확인하고 있습니다.',
-    ready: '앱에 정상적으로 연결되었습니다.',
-    unavailable: '아직 연결할 수 없습니다. 잠시 후 다시 확인해 주세요.',
+  function showError(error: unknown) {
+    setMessage(error instanceof AuthRequestError ? error.message : '연결을 확인한 뒤 다시 시도해 주세요.')
+    if (error instanceof AuthRequestError && error.status === 401) {
+      setSession({ authenticated: false, admin_configured: true })
+    } else if (!(error instanceof AuthRequestError) || error.status >= 500) {
+      setStatus('unavailable')
+    }
+  }
+
+  async function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    const length = Array.from(password).length
+    if (length < 15 || length > 128) {
+      setMessage('비밀번호는 15~128자로 입력해 주세요.')
+      return
+    }
+    setBusy(true)
+    setMessage('')
+    const input = password
+    setPassword('')
+    try {
+      const response = await authRequest('/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: input }),
+      })
+      setSession(parseSession(await response.json()))
+      setStatus('ready')
+    } catch (error) { showError(error) }
+    finally { setBusy(false) }
+  }
+
+  async function signOut() {
+    if (busy || !session?.authenticated) return
+    setBusy(true)
+    setMessage('')
+    try {
+      await authRequest('/logout', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf_token },
+        body: '{}',
+      })
+      setSession({ authenticated: false, admin_configured: true })
+      setPassword('')
+    } catch (error) { showError(error) }
+    finally { setBusy(false) }
   }
 
   return (
@@ -45,15 +165,36 @@ export default function App() {
       <p className="eyebrow">PERSONAL LEARNING APP</p>
       <h1>배운 것을,<br />오래 기억하도록.</h1>
       <p className="intro">공부한 지식을 회상하고 차근차근 복습하는 나만의 학습 공간입니다.</p>
-      <section aria-labelledby="connection-heading">
-        <div className="status-heading">
-          <span className={`dot ${status}`} aria-hidden="true" />
-          <h2 id="connection-heading">연결 상태</h2>
-        </div>
-        <p role="status" aria-live="polite">{messages[status]}</p>
-        {status === 'unavailable' && <button onClick={retry}>다시 확인</button>}
+      <section aria-labelledby="auth-heading" aria-busy={busy || status === 'loading'}>
+        <h2 id="auth-heading">{session?.authenticated && status === 'ready' ? '내 학습 공간' : '관리자 로그인'}</h2>
+        {status === 'loading' && <p role="status">로그인 상태를 확인하고 있습니다.</p>}
+        {status === 'unavailable' && <>
+          <p role="status">서버에 연결할 수 없습니다. 잠시 후 다시 확인해 주세요.</p>
+          <button onClick={retry} disabled={busy}>다시 확인</button>
+        </>}
+        {status === 'ready' && session && !session.admin_configured && <>
+          <p>관리자 비밀번호를 먼저 설정해 주세요.</p>
+          <p>앱을 실행한 터미널에서 아래 명령을 실행한 뒤 다시 확인해 주세요.</p>
+          <code className="setup-command">docker compose exec app python -m personal_learning_app.admin init</code>
+          <button onClick={retry}>다시 확인</button>
+        </>}
+        {status === 'ready' && session?.admin_configured && !session.authenticated &&
+          <form onSubmit={signIn}>
+            <label htmlFor="password">관리자 비밀번호</label>
+            <input id="password" name="password" type="password" autoComplete="current-password"
+              required disabled={busy} value={password} onChange={(event) => setPassword(event.target.value)}
+              aria-describedby="password-help" />
+            <p id="password-help" className="help">15~128자이며 공백과 한글을 그대로 사용합니다.</p>
+            <button type="submit" disabled={busy}>{busy ? '로그인 중…' : '로그인'}</button>
+          </form>}
+        {status === 'ready' && session?.authenticated && <>
+          <p role="status">로그인되었습니다.</p>
+          <p className="help">로그인 유지: {new Date(session.expires_at).toLocaleString('ko-KR')}까지</p>
+          <p>학습 기능을 준비하고 있습니다.</p>
+          <button onClick={signOut} disabled={busy}>{busy ? '로그아웃 중…' : '로그아웃'}</button>
+        </>}
+        {message && <p className="error" role="alert">{message}</p>}
       </section>
-      <p className="note">학습 기능을 준비하고 있습니다. 현재는 앱의 연결 상태를 확인할 수 있습니다.</p>
     </main>
   )
 }

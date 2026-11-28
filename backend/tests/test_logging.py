@@ -41,13 +41,19 @@ def test_request_log_preserves_allowed_fields():
         "request_completed",
         (),
         None,
-        extra={"request_id": "test-id", "status_code": 200, "authorization": "private-token"},
+        extra={
+            "request_id": "test-id",
+            "status_code": 200,
+            "error_code": "CSRF_REJECTED",
+            "authorization": "private-token",
+        },
     )
 
     fields = json.loads(JsonFormatter().format(record))
     assert fields["event"] == "request_completed"
     assert fields["request_id"] == "test-id"
     assert fields["status_code"] == 200
+    assert fields["error_code"] == "CSRF_REJECTED"
     assert "exception_type" not in fields
     assert "stack" not in fields
     assert "authorization" not in fields

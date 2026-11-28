@@ -22,5 +22,13 @@ section p { color: #52635d; line-height: 1.7; margin-bottom: 0; }
 button { margin-top: 20px; font: inherit; color: #fff; background: #255d4d; border: 0; border-radius: 6px; padding: 10px 16px; cursor: pointer; }
 button:hover { background: #194736; }
 button:focus-visible { outline: 3px solid #b06d29; outline-offset: 4px; }
+button:disabled { cursor: wait; opacity: .65; }
+form { margin-top: 24px; }
+label { display: block; font-weight: 600; margin-bottom: 10px; }
+input { display: block; width: 100%; max-width: 400px; padding: 12px; border: 1px solid #899b91; border-radius: 6px; font: inherit; background: #fff; color: inherit; }
+input:focus-visible { outline: 3px solid #b06d29; outline-offset: 2px; }
+section .help { font-size: .875rem; color: #657069; }
+section .error { color: #963c25; }
+.setup-command { display: block; overflow-wrap: anywhere; margin-top: 16px; padding: 12px; background: #eeeee5; border-radius: 6px; line-height: 1.6; }
 .note { margin-top: 24px; color: #657069; font-size: .875rem; line-height: 1.8; }
 @media (max-width: 480px) { main { padding-top: 64px; } section { padding: 22px; } }

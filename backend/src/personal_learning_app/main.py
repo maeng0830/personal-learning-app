@@ -6,11 +6,14 @@ from time import perf_counter
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from personal_learning_app.api.auth import router as auth_router
 from personal_learning_app.api.health import router as health_router
+from personal_learning_app.auth import AuthError
 from personal_learning_app.db import Database
 from personal_learning_app.logging import configure_logging
 from personal_learning_app.settings import BACKEND_DIR, Settings, load_settings
@@ -45,6 +48,52 @@ def create_app(settings: Settings | None = None, frontend_dist: Path | None = No
         openapi_url="/openapi.json" if development else None,
     )
     app.state.database = database
+    app.state.settings = settings
+
+    @app.exception_handler(AuthError)
+    def auth_error(request: Request, error: AuthError) -> JSONResponse:
+        logger.info(
+            "auth_request_rejected",
+            extra={
+                "request_id": getattr(request.state, "request_id", None),
+                "error_code": error.code,
+            },
+        )
+        headers = {"Cache-Control": "no-store"}
+        if error.retry_after is not None:
+            headers["Retry-After"] = str(error.retry_after)
+        return JSONResponse(
+            {"error": {"code": error.code, "message": error.message}},
+            status_code=error.status,
+            headers=headers,
+        )
+
+    @app.exception_handler(SQLAlchemyError)
+    def database_error(request: Request, error: SQLAlchemyError) -> JSONResponse:
+        logger.warning(
+            "database_unavailable",
+            exc_info=(type(error), error, error.__traceback__),
+            extra={"request_id": getattr(request.state, "request_id", None)},
+        )
+        return JSONResponse(
+            {"error": {"code": "DATABASE_UNAVAILABLE", "message": "잠시 후 다시 시도해 주세요."}},
+            status_code=503,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.exception_handler(Exception)
+    def unexpected_error(request: Request, error: Exception) -> JSONResponse:
+        logger.error(
+            "request_failed",
+            exc_info=(type(error), error, error.__traceback__),
+            extra={"request_id": getattr(request.state, "request_id", None)},
+        )
+        return JSONResponse(
+            {"error": {"code": "INTERNAL_ERROR", "message": "요청을 처리하지 못했습니다."}},
+            status_code=500,
+            headers={"Cache-Control": "no-store"},
+        )
+
     app.add_middleware(
         TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"], www_redirect=False
     )
@@ -52,6 +101,7 @@ def create_app(settings: Settings | None = None, frontend_dist: Path | None = No
     @app.middleware("http")
     async def log_request(request: Request, call_next):
         request_id = uuid4().hex
+        request.state.request_id = request_id
         started = perf_counter()
         status = 500
         try:
@@ -73,9 +123,11 @@ def create_app(settings: Settings | None = None, frontend_dist: Path | None = No
             )
 
     app.include_router(health_router)
+    app.include_router(auth_router)
     app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="assets")
 
     @app.get("/", include_in_schema=False)
+    @app.get("/login", include_in_schema=False)
     def index() -> FileResponse:
         return FileResponse(frontend_dist / "index.html", headers={"Cache-Control": "no-store"})
 
