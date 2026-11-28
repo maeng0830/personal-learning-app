@@ -35,8 +35,11 @@ cleanup() {
 trap cleanup EXIT
 
 dc build app
-dc run --rm --no-deps app python -m ruff check --config pyproject.toml src tests migrations /app/scripts
-dc run --rm --no-deps app python -m ruff format --check src tests migrations /app/scripts
+dc run --rm --no-deps app python -m ruff check --config pyproject.toml src tests migrations
+dc run --rm --no-deps app python -m ruff format --check src tests migrations
+# 호스트 운영 도구는 WSL 기본 Python 3.10 문법을 유지합니다.
+dc run --rm --no-deps app python -m ruff check --config pyproject.toml --target-version py310 /app/scripts
+dc run --rm --no-deps app python -m ruff format --check --config pyproject.toml --target-version py310 /app/scripts
 dc run --rm --no-deps app python -m pytest -q -m 'not integration'
 dc up -d --wait --wait-timeout 60 db
 dc run --rm --no-deps app python -m pytest -q -m integration
@@ -102,4 +105,6 @@ check_http 200 /health/live
 dc up -d --wait --wait-timeout 60 db
 check_http 200 /health/ready
 [[ "$(dc ps -q app)" == "$pla_app_before" ]]
-printf '%s\n' 'PASS: DB recovery without restarting the app; all runtime checks completed.'
+printf '%s\n' 'PASS: DB recovery without restarting the app.'
+python3 scripts/check-database-recovery.py --project "$COMPOSE_PROJECT_NAME"
+printf '%s\n' 'PASS: all runtime checks completed.'
