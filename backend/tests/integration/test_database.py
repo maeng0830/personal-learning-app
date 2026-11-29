@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import inspect, text
 
 from personal_learning_app.db import MIGRATION_LOCK_ID
+from personal_learning_app.knowledge_models import Base
 from personal_learning_app.main import create_app
 
 pytestmark = pytest.mark.integration
@@ -32,11 +33,8 @@ def test_migration_is_explicit_idempotent_and_readiness_is_read_only(
     ) as client:
         assert client.get("/health/ready").status_code == 200
         assert client.get("/health/ready").status_code == 200
-    assert set(inspect(migrated_engine).get_table_names()) == {
-        "admin_credentials",
-        "admin_sessions",
-        "alembic_version",
-        "auth_login_limits",
+    assert set(inspect(migrated_engine).get_table_names()) == set(Base.metadata.tables) | {
+        "alembic_version"
     }
     with migrated_engine.connect() as connection:
         assert connection.execute(text("SELECT count(*) FROM admin_credentials")).scalar_one() == 0

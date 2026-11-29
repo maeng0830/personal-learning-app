@@ -4,7 +4,7 @@
 
 전체 흐름은 **관리자가 scope 등록 → Vault 측 지식 export 완성 → 앱 소유 연동 또는 관리자가 manifest ID로 요청 → 앱이 등록 폴더를 읽고 검증 → 전체 스냅샷 활성화 → 현재 출제 자격 조회**입니다. 파일 읽기·형식 검사는 앱이 수행하고 기술적 사실 검증과 원본 수정은 Vault 측 책임으로 유지합니다.
 
-**작성일: 2026-11-29. 상태: 파일·스냅샷 검증 함수 구현, 나머지는 설계 계약입니다.** 공유 가능한 가상 JSON 예시를 파서·파일 경계 테스트에 사용합니다. scope 관리·import API·토큰·지식 테이블은 아직 구현되어 있지 않습니다. 파서 단위 검증과 DB 통합·실제 Vault 호환성 검증을 구분합니다.
+**작성일: 2026-11-29. 상태: 파일·스냅샷 검증, 지식 DB와 내부 반영 함수를 구현했습니다.** 공유 가능한 가상 JSON 예시로 파서·파일 경계와 PostgreSQL 반영을 검증합니다. scope 관리의 관리자 API·import 인증/API·출제 게이트·실행자 토큰과 복원 준비 기능은 아직 구현되지 않은 설계 계약입니다. 아래 API 예시를 현재 실행 가능한 기능으로 안내하지 않습니다. 실제 Vault 호환성은 별도 검증 대상입니다.
 
 ## 1. 결정과 적용 범위
 
@@ -213,7 +213,7 @@ Content-Type: application/json
 
 ## 6. 영속 모델과 반영 트랜잭션
 
-다음은 3단계 구현의 논리 모델입니다. 실제 테이블·제약은 Alembic으로 추가하며 앱 시작 시 자동 생성하지 않습니다.
+다음은 3단계의 영속 모델입니다. 실행자 토큰 관련 두 테이블을 제외한 지식 테이블 12개를 `0004_knowledge_storage` migration으로 구현했습니다. 기존 인증 모델과 같은 SQLAlchemy `Base`를 사용하며 앱 시작 시 자동 생성하지 않습니다.
 
 | 모델 | 핵심 책임·제약 |
 |---|---|
@@ -223,16 +223,23 @@ Content-Type: application/json
 | `knowledge_concepts / knowledge_claims` | `(vault_id, 외부 ID)` UNIQUE인 안정 identity. 현재 소유 scope(nullable)와 현재/마지막 버전 FK·누락 비활성 상태. 소유 해제 뒤에도 물리 삭제하지 않음 |
 | `knowledge_concept_versions / knowledge_claim_versions` | `(import_id, 외부 ID)` UNIQUE인 불변 버전. 현재 내용·학습 선언·검증 참조·근거를 보존해 과거 문항이 이후 현재 행 변경에 영향받지 않게 함 |
 | `knowledge_source_snapshots` | `(vault_id, source_snapshot_id)` UNIQUE인 불변 출처 metadata. 동일 ID에 다른 hash/원본 revision/출처를 넣지 않음 |
+| `knowledge_import_sources` | 각 FULL에 포함된 출처의 불변 관계. Claim 출처의 복합 FK가 동일 import·Vault의 출처만 가리키도록 제한 |
 | `knowledge_claim_sources` | Claim 버전과 출처의 FK 관계. 스냅샷 밖·다른 Vault의 참조를 막음 |
 | `knowledge_verifications` | Claim identity·검증 revision의 불변 기록과 record ID. 같은 revision의 다른 판정을 막고 근거 조각을 보존 |
 | `knowledge_blocks` | 관측한 Claim/이슈 차단. 스냅샷 누락으로 해제하지 않음 |
-| `knowledge_import_executors / knowledge_import_executor_scopes` | 토큰 digest·폐기 시각과 허용 scope FK. 관리 API 권한을 포함하지 않음 |
+| `knowledge_import_executors / knowledge_import_executor_scopes` | 후속 구현: 토큰 digest·폐기 시각과 허용 scope FK. 관리 API 권한을 포함하지 않으며 아직 테이블을 생성하지 않음 |
 
 원문 hash는 읽은 bytes의 값으로 보존합니다. DB에 보존한 정규화된 버전 데이터로 원문 JSON을 다시 만들어 같은 hash라고 주장하지 않습니다. 현재 출제에 필요한 지식·출처·검증·근거와 과거 버전은 DB 백업으로 복구할 수 있어야 합니다. export 파일 삭제를 DB 이력 삭제로 전파하지 않습니다.
+
+버전의 전체 필드는 JSONB에 보존하고 identity·import·개념·검증 revision·출처 사이의 참조는 FK로 제한합니다. 학습목표·출처 ID·차단 참조·근거처럼 순서가 의미 없는 목록은 저장 시 정렬해 순서 변경만으로 불변 검증 충돌이나 내용 변경을 만들지 않습니다. 원문 hash는 이 정렬과 관계없이 원래 bytes 기준입니다. 현재 직접 export를 읽는 구현의 adapter 버전은 `direct-v1`입니다.
+
+import·개념/Claim 버전·출처·FULL의 출처 관계·검증·Claim 출처 관계는 PostgreSQL trigger로 `UPDATE`와 `DELETE`를 거부합니다. scope head·현재 버전 포인터의 순환 FK는 테이블 생성 뒤 추가하지만 참조 검사를 지연하지 않습니다. 신규 identity를 비활성·현재 포인터 없음으로 만들고 불변 버전을 저장한 뒤 현재 포인터를 활성화합니다.
 
 ### 6.1 scope 점유와 동기화 차단
 
 scope 상태는 `EMPTY`, `SYNCING`, `READY`, `BLOCKED`이며 enabled와 별개입니다. 새 등록은 `EMPTY`이고 새 출제는 `enabled && READY`일 때만 다음 Claim 게이트로 진행합니다.
+
+`READY`는 동기화 완료만 뜻하며 학습 편입 승인·Claim의 사실 검증·출제 자격을 부여하지 않습니다. 현재 구현은 이 동기화 상태를 저장하며 실제 출제 게이트는 후속 연결 범위입니다.
 
 인증·등록 확인 후 짧은 트랜잭션에서 scope 행을 잠가 UUID 점유 token과 DB 시각 기준 30초 만료를 기록하고 `SYNCING`으로 commit합니다. **파일 읽기 전에 동기화 의도를 영속화**하여 프로세스 종료·DB 연결 단절 때도 기존 `READY`를 계속 신뢰하지 않게 합니다. 이 기록은 지식의 부분 활성화가 아닙니다. 유효한 점유가 있으면 새 요청은 `IMPORT_IN_PROGRESS`이며, 만료된 점유는 다음 명시적 요청이 새 token으로 회수합니다. 자동 스케줄러·상시 워커는 추가하지 않습니다.
 
@@ -318,22 +325,31 @@ DB 백업은 생성 시점의 일관된 데이터이며 Vault의 현재 상태�
 
 ## 9. 현재 구현과 후속 연결
 
-현재 [스냅샷 파서](../../backend/src/personal_learning_app/knowledge.py)와 [파일 읽기](../../backend/src/personal_learning_app/knowledge_files.py)는 다음 내부 흐름을 제공합니다.
+현재 [스냅샷 파서](../../backend/src/personal_learning_app/knowledge.py), [파일 읽기](../../backend/src/personal_learning_app/knowledge_files.py), [영속 모델](../../backend/src/personal_learning_app/knowledge_models.py), [내부 등록·반영 함수](../../backend/src/personal_learning_app/knowledge_imports.py)를 구현했습니다. [migration](../../backend/migrations/versions/0004_knowledge_storage.py)은 현재 필요한 스키마·제약·불변 이력 trigger를 추가합니다. 인증/API를 연결할 호출자는 다음 순서로 조합해야 합니다.
 
 ```text
-ExportScope + 요청 manifest ID + 호출자가 확보한 UTC 기준 시각
-  → load_export: 등록 root/상대 폴더를 descriptor로 열고 크기 제한 내 읽기
-  → parse_export: 원문 hash·엄격한 스키마·Claim hash·스냅샷 내부 참조 검사
-  → ValidatedExport: 불변 모델·tuple로 보존한 스냅샷과 원문 metadata
+호출자의 짧은 Session.begin 트랜잭션
+  → 인증 확인(후속 연결) → start_import: enabled·등록 확인, 점유 기록
+  → commit하고 DB 연결 반환
+DB 트랜잭션 밖
+  → load_export(ticket의 scope·manifest ID·DB 기준 시각)
+  → parse_export → ValidatedExport
+호출자의 새 Session.begin 트랜잭션
+  → 인증 재확인(후속 연결) → finish_import: 점유·충돌 재확인, 원자적 반영
+  → commit 뒤 성공 반환
+실패 시 반영 트랜잭션 rollback
+  → 별도 Session.begin에서 fail_import: 자기 점유일 때만 상태 마무리
 ```
 
-`ExportScope`는 등록된 파일 매핑을 전달하는 값 객체이며 DB 등록이나 인증 결과가 아닙니다. `now`는 이후 sync 서비스가 DB에서 확보할 UTC 시각을 명시적으로 전달합니다. 파일 검사 중 DB에 연결하거나 LLM·URL·명령을 호출하지 않습니다. 원본 파일·DB를 쓰지 않으며 파일 오류·JSON/Pydantic 검증 오류는 원문이 없는 `ExportValidationError.code`로 변환합니다.
+내부 DB 함수는 호출자가 연 명시적 `Session.begin()`을 요구하며 직접 commit하지 않습니다. `finish_import`는 SAVEPOINT 안에서 반영하므로 호출자가 예외를 잡고 바깥 트랜잭션을 commit하더라도 신규 지식이 부분 저장되지 않습니다. 파일 검증 중에는 DB 연결을 보유하지 않으며 `start_import`가 반환한 DB 시각을 파서에 전달합니다. DB 시각 조회에서는 자동 flush를 막아 상태·점유 필드를 모두 정리하기 전에 중간 상태가 저장되지 않게 합니다.
 
-이 내부 함수는 이번 구현 단위에서 단위 테스트로 검증하며 운영 HTTP 경로에는 아직 연결하지 않습니다. 후속 sync 서비스는 호출 전 인증·enabled·등록 버전·영속 점유를 확인하고, 검증 결과를 반영할 때 다시 인증·점유·scope 소유권·이력 revision을 확인해야 합니다. 파일 검사를 통과했다는 사실만으로 DB 반영이나 출제 자격을 부여하지 않습니다.
+`register_scope`·`update_scope`는 DB 등록·설정 버전 경쟁과 경로 변경 조건을 확인합니다. `start_import`·`finish_import`·`fail_import`는 점유·설정 버전·enabled·만료를 확인하고 오래된 결과가 새 상태를 덮어쓰지 못하게 합니다. 최종 반영은 같은 Vault의 행 잠금으로 소유권 경쟁을 직렬화하고 실패 시 기존 head·이력을 보존합니다. 차단 참조가 새 FULL에서 빠져도 관측한 차단은 유지합니다.
 
-검증 상태·학습 선언이 비허용이거나 만료됐어도 형식상 유효하면 저장 대상 스냅샷으로 반환합니다. 현재 출제 게이트, 과거 revision과의 충돌·검증 철회 비교, scope 간 소유권, 누락 비활성화·복구 차단은 후속 DB·서비스 구현 범위입니다.
+이 함수들은 인증을 대신하지 않으며 운영 HTTP 경로에는 연결하지 않았습니다. 후속 서비스는 시작·최종 반영 양쪽에서 인증을 확인하고 최종 인증 잠금을 업무 변경의 바깥 트랜잭션에서 유지해야 합니다. 기존 관리자 → 세션 잠금 뒤 Vault → scope → 개념/Claim 순서를 따릅니다. 파일 오류의 `ExportValidationError.code`와 내부 반영의 `KnowledgeImportError.code`만 실패 상태에 사용하고 원문·파일 경로·SQL 예외를 노출하지 않습니다. 실패 기록 자체가 DB 장애로 불가능하면 성공으로 보고하지 않으며 먼저 commit한 `SYNCING` 의도가 남습니다.
 
-[파서 테스트](../../backend/tests/test_knowledge.py)와 [파일 경계 테스트](../../backend/tests/test_knowledge_files.py)는 정상·빈 FULL·미검증·비활성·잘못된 타입·hash·참조·상한과 파일 교체·짧은 읽기·symlink·FIFO·소켓·descriptor 정리를 확인합니다. 예시 파일은 테스트 이미지에만 복사하고 runtime 이미지에는 포함하지 않습니다. 검증 실행 결과는 [운영 문서](../operations.md)에 기록합니다.
+형식상 유효한 미검증·미학습·만료 지식도 이력으로 저장할 수 있습니다. `READY`를 출제 승인으로 취급하지 않으며, 현재 출제 게이트·관리자/실행자 인증·HTTP 응답·복원 준비 기능은 후속 구현 범위입니다. 문항·작업·앱 소유 학습 승인 테이블과 빈 callback은 미리 추가하지 않았습니다. 이 내부 흐름을 실행 가능한 무인증 운영 CLI/API로 제공하지 않습니다.
+
+[파서 테스트](../../backend/tests/test_knowledge.py)와 [파일 경계 테스트](../../backend/tests/test_knowledge_files.py)는 입력과 파일 접근 경계를 확인합니다. [PostgreSQL 영속화 테스트](../../backend/tests/integration/test_knowledge_storage.py)는 migration·기존 인증 보존·중복·역순·소유권 이동·동시 반영·불변 출처/검증·실패 rollback·만료 회수·늦은 결과·설정 변경 경쟁을 검증합니다. 예시 파일은 테스트 이미지에만 복사하고 runtime 이미지에는 포함하지 않습니다. 실제 실행 결과와 남은 범위는 [운영 문서](../operations.md)에 기록합니다.
 
 ## 공식 기술 근거
 
