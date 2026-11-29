@@ -21,7 +21,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, SessionTransactionOrigin, mapped_column
 
 MIN_PASSWORD_LENGTH = 11
 MAX_PASSWORD_LENGTH = 128
@@ -239,29 +239,51 @@ def login(engine: Engine, password: str, current_token: str | None) -> tuple[str
     return token, payload
 
 
+def require_admin_session(
+    session: Session, token: str | None, *, exclusive: bool = False
+) -> AdminSession:
+    """호출자의 트랜잭션에서 관리자 → 세션 잠금을 유지하며 인증을 재검사합니다."""
+    transaction = session.get_transaction()
+    if transaction is None or transaction.origin != SessionTransactionOrigin.BEGIN:
+        raise RuntimeError("Use an explicit Session.begin transaction")
+    credential = session.scalar(
+        select(AdminCredential)
+        .where(AdminCredential.id == 1)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
+    )
+    digest = _token_hash(token)
+    row = (
+        None
+        if digest is None
+        else session.scalar(
+            select(AdminSession)
+            .where(AdminSession.token_hash == digest)
+            .with_for_update(read=not exclusive)
+            .execution_options(populate_existing=True)
+        )
+    )
+    with session.no_autoflush:
+        now = session.scalar(select(func.clock_timestamp()))
+    if (
+        credential is None
+        or row is None
+        or row.credential_version != credential.credential_version
+        or row.expires_at <= now
+    ):
+        raise AuthError(401, "UNAUTHENTICATED", "다시 로그인해 주세요.")
+    return row
+
+
+def require_csrf(row: AdminSession, csrf_token: str | None) -> None:
+    if csrf_token is None or not secrets.compare_digest(
+        row.csrf_token.encode("utf-8"), csrf_token.encode("utf-8")
+    ):
+        raise AuthError(403, "CSRF_REJECTED", "요청을 확인하지 못했습니다. 새로고침해 주세요.")
+
+
 def logout(engine: Engine, token: str | None, csrf_token: str | None) -> None:
     with Session(engine) as session, session.begin():
-        credential = session.scalar(
-            select(AdminCredential).where(AdminCredential.id == 1).with_for_update(read=True)
-        )
-        digest = _token_hash(token)
-        row = (
-            None
-            if digest is None
-            else session.scalar(
-                select(AdminSession).where(AdminSession.token_hash == digest).with_for_update()
-            )
-        )
-        now = session.scalar(select(func.clock_timestamp()))
-        if (
-            credential is None
-            or row is None
-            or row.credential_version != credential.credential_version
-            or row.expires_at <= now
-        ):
-            raise AuthError(401, "UNAUTHENTICATED", "다시 로그인해 주세요.")
-        if csrf_token is None or not secrets.compare_digest(
-            row.csrf_token.encode("utf-8"), csrf_token.encode("utf-8")
-        ):
-            raise AuthError(403, "CSRF_REJECTED", "요청을 확인하지 못했습니다. 새로고침해 주세요.")
+        row = require_admin_session(session, token, exclusive=True)
+        require_csrf(row, csrf_token)
         session.delete(row)

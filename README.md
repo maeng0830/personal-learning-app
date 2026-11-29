@@ -10,13 +10,13 @@
 
 연동할 Obsidian Vault와 LLM Wiki도 아직 구축되지 않았습니다. 앱은 먼저 계약에 맞춘 예제 export와 정정 요청·결과 데이터로 개발·검증합니다. 실제 Vault의 경로와 내보내기 형식은 Vault 구축 시 확인하며, 그 전까지 실제 Vault 연동은 검증되지 않은 상태로 구분합니다.
 
-3단계는 지식 export의 파서·안전한 파일 읽기, 지식 DB 모델과 내부 반영 함수를 구현했습니다. scope 등록·설정 변경, 전체 스냅샷의 원자적 저장·중복 처리·충돌 방지를 PostgreSQL에서 검증했습니다. 관리자 API·import 인증/API·출제 게이트는 후속 구현이며, 현재 운영 앱에서 지식을 가져오는 기능은 제공하지 않습니다.
+3단계는 지식 export의 파서·안전한 파일 읽기, 지식 DB 모델과 내부 반영 함수, scope 등록·조회·설정 변경의 관리자 API를 구현했습니다. 전체 스냅샷의 원자적 저장·중복 처리·충돌 방지를 PostgreSQL에서 검증하고 scope API에 관리자 세션·Origin·CSRF 보호를 적용합니다. import 인증/API·출제 게이트는 후속 구현이며, 현재 운영 앱에서 지식을 가져오는 기능은 제공하지 않습니다.
 
 ## 프로젝트 문서
 
 - [아키텍처](docs/architecture.md): 앱의 책임 경계·실행 구조·데이터·인증·학습·LLM 비용 정책을 정의하는 공통 설계입니다.
 - [실행·인증 상세 설계](docs/design/runtime-and-auth.md): 2단계의 버전·설정·Compose·DB/migration·관리자 인증 계약과 실행 기반 검증 범위입니다.
-- [지식 가져오기 상세 설계](docs/design/knowledge-sync.md): 3단계의 scope 등록·manifest 형식·인증·반영·복원 계약과 가상 JSON 예시입니다. 파서·파일 검증·지식 DB와 내부 반영을 구현했으며 인증/API·출제 게이트·복원 준비 기능은 후속 범위입니다.
+- [지식 가져오기 상세 설계](docs/design/knowledge-sync.md): 3단계의 scope 등록·manifest 형식·인증·반영·복원 계약과 가상 JSON 예시입니다. 파서·파일 검증·지식 DB·내부 반영·scope 관리 API를 구현했으며 import 인증/API·출제 게이트·복원 준비 기능은 후속 범위입니다.
 - [실행·운영 문서](docs/operations.md): 최초 설정·기동·개발·테스트와 현재 검증 한계입니다.
 - [구현 계획](docs/implementation-plan.md): 앱 전용 1~7단계의 작업 범위·선행 조건·검증·완료 기준과 진행 상태입니다.
 - [개발 작업 흐름](docs/development-workflow.md): Issue·브랜치·스킬 기반 PR 작성·Codex 리뷰·CI·병합 절차입니다.

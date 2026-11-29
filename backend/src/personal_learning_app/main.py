@@ -13,8 +13,10 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from personal_learning_app.api.auth import router as auth_router
 from personal_learning_app.api.health import router as health_router
+from personal_learning_app.api.knowledge import router as knowledge_router
 from personal_learning_app.auth import AuthError
 from personal_learning_app.db import Database
+from personal_learning_app.knowledge_imports import KnowledgeImportError
 from personal_learning_app.logging import configure_logging
 from personal_learning_app.settings import BACKEND_DIR, Settings, load_settings
 
@@ -81,6 +83,25 @@ def create_app(settings: Settings | None = None, frontend_dist: Path | None = No
             headers={"Cache-Control": "no-store"},
         )
 
+    @app.exception_handler(KnowledgeImportError)
+    def knowledge_error(request: Request, error: KnowledgeImportError) -> JSONResponse:
+        errors = {
+            "INVALID_INPUT": (422, "입력 형식을 확인해 주세요."),
+            "SCOPE_NOT_FOUND": (404, "등록된 범위를 찾지 못했습니다."),
+            "CONFIGURATION_CONFLICT": (409, "등록 정보와 설정 버전을 확인해 주세요."),
+        }
+        status, message = errors.get(error.code, (503, "잠시 후 다시 시도해 주세요."))
+        code = error.code if error.code in errors else "IMPORT_UNAVAILABLE"
+        logger.info(
+            "knowledge_request_rejected",
+            extra={"request_id": getattr(request.state, "request_id", None), "error_code": code},
+        )
+        return JSONResponse(
+            {"error": {"code": code, "message": message}},
+            status_code=status,
+            headers={"Cache-Control": "no-store"},
+        )
+
     @app.exception_handler(Exception)
     def unexpected_error(request: Request, error: Exception) -> JSONResponse:
         logger.error(
@@ -124,6 +145,7 @@ def create_app(settings: Settings | None = None, frontend_dist: Path | None = No
 
     app.include_router(health_router)
     app.include_router(auth_router)
+    app.include_router(knowledge_router)
     app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="assets")
 
     @app.get("/", include_in_schema=False)

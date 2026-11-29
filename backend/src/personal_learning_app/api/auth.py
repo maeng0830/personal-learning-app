@@ -37,6 +37,15 @@ def require_origin(request: Request) -> None:
         raise AuthError(403, "ORIGIN_REJECTED", "허용되지 않은 요청입니다.")
 
 
+def _unique_json_object(pairs) -> dict:
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("Duplicate JSON key")
+        value[key] = item
+    return value
+
+
 async def read_json(request: Request) -> dict:
     types = request.headers.getlist("content-type")
     if len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/json":
@@ -59,7 +68,7 @@ async def read_json(request: Request) -> dict:
             raise AuthError(413, "BODY_TOO_LARGE", "요청이 너무 큽니다.")
         body.extend(chunk)
     try:
-        value = json.loads(body.decode("utf-8"))
+        value = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_json_object)
     except ValueError, RecursionError:
         raise AuthError(422, "INVALID_INPUT", "입력 형식을 확인해 주세요.") from None
     if not isinstance(value, dict):
