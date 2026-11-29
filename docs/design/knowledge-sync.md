@@ -4,7 +4,7 @@
 
 전체 흐름은 **관리자가 scope 등록 → Vault 측 지식 export 완성 → 앱 소유 연동 또는 관리자가 manifest ID로 요청 → 앱이 등록 폴더를 읽고 검증 → 전체 스냅샷 활성화 → 현재 출제 자격 조회**입니다. 파일 읽기·형식 검사는 앱이 수행하고 기술적 사실 검증과 원본 수정은 Vault 측 책임으로 유지합니다.
 
-**작성일: 2026-11-29. 상태: 파일·스냅샷 검증, 지식 DB와 내부 반영 함수를 구현했습니다.** 공유 가능한 가상 JSON 예시로 파서·파일 경계와 PostgreSQL 반영을 검증합니다. scope 관리의 관리자 API·import 인증/API·출제 게이트·실행자 토큰과 복원 준비 기능은 아직 구현되지 않은 설계 계약입니다. 아래 API 예시를 현재 실행 가능한 기능으로 안내하지 않습니다. 실제 Vault 호환성은 별도 검증 대상입니다.
+**작성일: 2026-11-29. 상태: 파일·스냅샷 검증, 지식 DB·내부 반영 함수와 scope 관리의 관리자 API를 구현했습니다.** 공유 가능한 가상 JSON 예시로 파서·파일 경계와 PostgreSQL 반영을 검증합니다. import 인증/API·출제 게이트·실행자 토큰과 복원 준비 기능은 아직 구현되지 않은 설계 계약입니다. 아래 scope 관리 API와 후속 import API 예시를 구분하며 실제 Vault 호환성은 별도 검증 대상입니다.
 
 ## 1. 결정과 적용 범위
 
@@ -27,7 +27,7 @@
 - `export_revision`: `(vault_id, scope_id)` 안에서 증가하는 양의 64-bit 정수입니다. 순서는 파일 mtime·`generated_at`·ID 문자열로 정하지 않습니다.
 - 개념·Claim·출처·검증·이슈 ID는 `[A-Za-z0-9][A-Za-z0-9:._-]{0,127}`의 대소문자를 구분하는 안정 ID입니다. 경로 rename만으로 ID를 바꾸지 않습니다.
 
-scope 등록 예시는 다음과 같습니다. API는 **계획된 인터페이스**이며 현재 호출 가능한 기능이 아닙니다.
+scope 등록 예시는 다음과 같습니다. **scope 관리 API는 구현되어 있으며**, 현재 코드를 빌드·명시적으로 migration한 앱에서 관리자 세션으로 호출합니다. 등록 UI는 아직 제공하지 않습니다. 아래 인증값은 설명용 표기이며 실제 값은 로그·파일·채팅에 복사하지 않습니다.
 
 ```http
 POST /api/v1/knowledge/scopes
@@ -55,6 +55,12 @@ X-CSRF-Token: <관리자 세션의 CSRF 토큰>
 | `GET /api/v1/knowledge/scopes` | 관리자 세션만 허용합니다. 등록·현재 head·동기화 상태만 조회하며 import를 시작하지 않습니다. |
 | `POST /api/v1/knowledge/scopes` | 관리자 세션·Origin·CSRF로 등록합니다. 별칭과 `(vault_id, scope_id)` 중복은 409입니다. 새 scope는 지식이 없어 출제되지 않습니다. |
 | `PATCH /api/v1/knowledge/scopes/{scope_key}` | `expected_configuration_version`과 변경할 `enabled` 또는 `relative_dir`만 받습니다. stale version은 409입니다. Vault·scope ID·별칭은 바꾸지 않습니다. |
+
+POST는 위 JSON에서 `enabled`를 생략하면 `true`로 등록하고 성공 시 `201`과 등록 객체를 반환합니다. PATCH는 변경할 필드 하나 이상이 필요하고 명시적 `null`을 거부하며, 성공 시 `200`과 최종 등록 객체를 반환합니다. 같은 값의 재설정은 설정 버전을 올리지 않습니다. 알 수 없는 필드·중복 JSON 키·타입 강제 변환을 거부하고 PATCH의 설정 버전은 양의 signed BIGINT로 제한합니다. 경로 검증은 기존 등록 모델과 내부 설정 변경 함수를 재사용합니다.
+
+GET은 `{"scopes":[...]}` 형태로 `scope_key` 오름차순 목록을 반환합니다. 각 등록 객체에는 `scope_key`, `vault_id`, `scope_id`, `relative_dir`, `enabled`, `configuration_version`, `sync_state`, `requires_new_revision`, `last_error_code`, `head`가 있습니다. `head`는 아직 성공 반영이 없으면 `null`이며, 있으면 `import_id`, `manifest_id`, `export_revision`, `manifest_sha256`, UTC `applied_at`만 제공합니다. 점유 token·내부 복원 상태·관리자 인증 정보·지식 원문은 응답하지 않습니다.
+
+세 API 모두 유효한 관리자 세션과 준비된 DB가 필요합니다. POST/PATCH는 정확히 하나의 Origin·CSRF 헤더와 JSON을 요구하며 저장과 같은 트랜잭션에서 인증을 다시 확인합니다. GET에는 Origin·CSRF를 요구하지 않으며 세션·설정·점유를 갱신하지 않습니다. Authorization만 보내면 `403 SCOPE_FORBIDDEN`, Cookie와 함께 보내면 `403 AMBIGUOUS_AUTH`로 거부합니다. 이 경계는 Bearer 토큰 발급 기능을 구현한 것이 아닙니다.
 
 경로 변경은 scope를 비활성화한 뒤 수행하고 동기화 상태를 차단으로 바꿉니다. 재활성화 자체는 차단을 해제하지 않습니다. scope 비활성화는 즉시 새 출제 게이트를 닫으며 DB 지식·이력은 삭제하지 않습니다. 등록의 물리 삭제 API는 두지 않습니다. 4단계 이후에는 비활성화·경로 재지정도 문항의 현재 사용 가능 여부 검사와 같은 scope 잠금 경계를 사용해야 합니다.
 
@@ -183,6 +189,8 @@ null이 아닌 검증 record ID는 같은 Vault 안에서 한 Claim·revision에
 인증용 해시·토큰·Cookie·CSRF·전체 스냅샷·근거 본문·접속 URL 원문은 로그에 남기지 않습니다. 오류는 기존 `error.code`·정해진 안내·request ID로 반환하고 Pydantic 입력값·DB/파일 예외 원문을 노출하지 않습니다.
 
 ### 5.2 import와 조회
+
+아래 import API와 import 이력 조회는 후속 구현 계약입니다. 위의 scope 관리 API와 달리 아직 호출 가능한 기능이 아닙니다.
 
 ```http
 POST /api/v1/knowledge/imports
@@ -345,11 +353,15 @@ DB 트랜잭션 밖
 
 `register_scope`·`update_scope`는 DB 등록·설정 버전 경쟁과 경로 변경 조건을 확인합니다. `start_import`·`finish_import`·`fail_import`는 점유·설정 버전·enabled·만료를 확인하고 오래된 결과가 새 상태를 덮어쓰지 못하게 합니다. 최종 반영은 같은 Vault의 행 잠금으로 소유권 경쟁을 직렬화하고 실패 시 기존 head·이력을 보존합니다. 차단 참조가 새 FULL에서 빠져도 관측한 차단은 유지합니다.
 
-이 함수들은 인증을 대신하지 않으며 운영 HTTP 경로에는 연결하지 않았습니다. 후속 서비스는 시작·최종 반영 양쪽에서 인증을 확인하고 최종 인증 잠금을 업무 변경의 바깥 트랜잭션에서 유지해야 합니다. 기존 관리자 → 세션 잠금 뒤 Vault → scope → 개념/Claim 순서를 따릅니다. 파일 오류의 `ExportValidationError.code`와 내부 반영의 `KnowledgeImportError.code`만 실패 상태에 사용하고 원문·파일 경로·SQL 예외를 노출하지 않습니다. 실패 기록 자체가 DB 장애로 불가능하면 성공으로 보고하지 않으며 먼저 commit한 `SYNCING` 의도가 남습니다.
+내부 함수들은 인증을 대신하지 않습니다. 현재 [scope API](../../backend/src/personal_learning_app/api/knowledge.py)가 `register_scope`·`update_scope`를 관리자 인증과 같은 명시적 트랜잭션에서 호출하며 변경 전·commit 직전에 인증과 CSRF를 확인합니다. API가 인증·DB 준비·입력 오류를 안전한 코드로 반환하고 `Cache-Control: no-store`를 적용합니다. 기존 로그아웃도 같은 인증 검증 함수를 사용하면서 세션 배타 잠금을 유지합니다.
 
-형식상 유효한 미검증·미학습·만료 지식도 이력으로 저장할 수 있습니다. `READY`를 출제 승인으로 취급하지 않으며, 현재 출제 게이트·관리자/실행자 인증·HTTP 응답·복원 준비 기능은 후속 구현 범위입니다. 문항·작업·앱 소유 학습 승인 테이블과 빈 callback은 미리 추가하지 않았습니다. 이 내부 흐름을 실행 가능한 무인증 운영 CLI/API로 제공하지 않습니다.
+import 흐름은 아직 HTTP 경로에 연결하지 않았습니다. 후속 서비스는 시작·최종 반영 양쪽에서 인증을 확인하고 최종 인증 잠금을 업무 변경의 바깥 트랜잭션에서 유지해야 합니다. 기존 관리자 → 세션 잠금 뒤 Vault → scope → 개념/Claim 순서를 따릅니다. 파일 오류의 `ExportValidationError.code`와 내부 반영의 `KnowledgeImportError.code`만 실패 상태에 사용하고 원문·파일 경로·SQL 예외를 노출하지 않습니다. 실패 기록 자체가 DB 장애로 불가능하면 성공으로 보고하지 않으며 먼저 commit한 `SYNCING` 의도가 남습니다.
+
+형식상 유효한 미검증·미학습·만료 지식도 이력으로 저장할 수 있습니다. `READY`를 출제 승인으로 취급하지 않으며 현재 출제 게이트·import의 관리자/실행자 인증·HTTP 응답·복원 준비 기능은 후속 구현 범위입니다. 문항·작업·앱 소유 학습 승인 테이블과 빈 callback은 미리 추가하지 않았습니다. 내부 import 흐름을 실행 가능한 무인증 운영 CLI/API로 제공하지 않습니다.
 
 [파서 테스트](../../backend/tests/test_knowledge.py)와 [파일 경계 테스트](../../backend/tests/test_knowledge_files.py)는 입력과 파일 접근 경계를 확인합니다. [PostgreSQL 영속화 테스트](../../backend/tests/integration/test_knowledge_storage.py)는 migration·기존 인증 보존·중복·역순·소유권 이동·동시 반영·불변 출처/검증·실패 rollback·만료 회수·늦은 결과·설정 변경 경쟁을 검증합니다. 예시 파일은 테스트 이미지에만 복사하고 runtime 이미지에는 포함하지 않습니다. 실제 실행 결과와 남은 범위는 [운영 문서](../operations.md)에 기록합니다.
+
+[scope HTTP 테스트](../../backend/tests/integration/test_knowledge_scope_api.py)는 관리자 전용 접근·Origin/CSRF·입력/응답 경계·조회 무변경·현재 head 보존과 설정 버전 경쟁을 확인합니다. 실제 PostgreSQL에서 변경 트랜잭션이 로그아웃·재설정과 순서를 지키는지, commit 직전 만료·중간 DB 오류가 등록 전체를 취소하는지도 검증합니다.
 
 ## 공식 기술 근거
 

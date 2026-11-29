@@ -49,7 +49,18 @@ def test_stream_limit_does_not_trust_missing_or_incorrect_content_length(length)
     assert error.value.status == 413
 
 
-@pytest.mark.parametrize("body", [b"[]", b"null", b"{", b"\xff", b"[" * 2000])
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"[]",
+        b"null",
+        b"{",
+        b"\xff",
+        b"[" * 2000,
+        b'{"password":"private-first","password":"private-second"}',
+        b'{"nested":{"enabled":true,"enabled":false}}',
+    ],
+)
 def test_invalid_json_errors_do_not_include_body(body):
     with pytest.raises(AuthError) as error:
         asyncio.run(read_json(request_with_body([body], [(b"content-type", b"application/json")])))
