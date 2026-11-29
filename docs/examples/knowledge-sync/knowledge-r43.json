@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "manifest_id": "knowledge-r43",
+  "vault_id": "vault:demo",
+  "scope_id": "scope:demo:states",
+  "export_revision": 43,
+  "generated_at": "2026-11-29T00:05:00Z",
+  "sync_mode": "FULL",
+  "complete": true,
+  "concepts": [],
+  "source_snapshots": [],
+  "claims": []
+}

@@ -6,6 +6,7 @@
 - [구현 계획](docs/implementation-plan.md): 단계별 작업과 검증·완료 기준
 - [개발 작업 흐름](docs/development-workflow.md): Issue·브랜치·커밋·PR·리뷰·병합 절차
 - [실행·인증 설계](docs/design/runtime-and-auth.md), [운영 문서](docs/operations.md): 실행 계약·설정·설치·검증 명령과 한계
+- [지식 가져오기 설계](docs/design/knowledge-sync.md): 3단계 scope·manifest·인증·반영·출제 게이트 계약 초안. 구현 전 검토 상태를 확인합니다.
 
 ## 작업과 검증
 

@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "manifest_id": "knowledge-r42",
+  "vault_id": "vault:demo",
+  "scope_id": "scope:demo:states",
+  "export_revision": 42,
+  "generated_at": "2026-11-29T00:00:00Z",
+  "sync_mode": "FULL",
+  "complete": true,
+  "concepts": [
+    {
+      "concept_id": "concept:demo:ready",
+      "title": "데모 실행 상태",
+      "domain": "fixture",
+      "learning_objectives": [
+        "RECALL"
+      ],
+      "importance": 3
+    }
+  ],
+  "source_snapshots": [
+    {
+      "source_snapshot_id": "snapshot:demo:states:1",
+      "source_id": "note:demo:states",
+      "source_revision": 1,
+      "source_content_hash": "89be0399de66df636c5be10258c813b87c4a5dfcb3cba6be147dcf5cafb91c1b",
+      "source_path": "notes/demo-states.md"
+    }
+  ],
+  "claims": [
+    {
+      "claim_id": "claim:demo:ready-only",
+      "concept_id": "concept:demo:ready",
+      "statement": "데모 규칙에서는 READY만 실행 가능 상태로 취급한다.",
+      "qualifiers": {
+        "technology": "FixtureEngine",
+        "version_scope": "demo-v1",
+        "context": "계약 설명용 가상 규칙"
+      },
+      "claim_content_hash": "ac5f8c4deac8bfd5532ebcd60923990260a0ef0724e3769b3156e66f965a191c",
+      "active": true,
+      "study": {
+        "provenance": "USER_AUTHORED",
+        "quiz_eligible": true,
+        "claim_content_hash": "ac5f8c4deac8bfd5532ebcd60923990260a0ef0724e3769b3156e66f965a191c",
+        "source_snapshot_ids": [
+          "snapshot:demo:states:1"
+        ]
+      },
+      "verification": {
+        "record_id": "verification:demo:ready-only:1",
+        "revision": 1,
+        "claim_content_hash": "ac5f8c4deac8bfd5532ebcd60923990260a0ef0724e3769b3156e66f965a191c",
+        "status": "VERIFIED",
+        "checked_at": "2026-11-28T23:55:00Z",
+        "valid_until": null,
+        "evidence": [
+          {
+            "evidence_id": "evidence:demo:ready-only:1",
+            "kind": "REPRODUCIBLE_TEST",
+            "reference": "test:fixture-engine:ready-only:v1",
+            "excerpt": "가상 상태표: READY=실행 가능, BLOCKED=실행 불가."
+          }
+        ]
+      },
+      "blocking_issue_refs": []
+    }
+  ]
+}
