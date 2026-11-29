@@ -15,6 +15,7 @@
 | [구현 계획](implementation-plan.md) | 앱 전용 1~7단계의 작업·선행 조건·검증·완료 기준 |
 | [개발 작업 흐름](development-workflow.md) | Issue·브랜치·PR 작성·리뷰·CI·병합 절차. 프로젝트 지침은 [AGENTS.md](../AGENTS.md)에서 관리 |
 | [실행·인증 상세 설계](design/runtime-and-auth.md)와 향후 `docs/design/` 문서 | 기능별 스키마·API·상태 전이·동시성 계약. 2단계 검증 완료. Windows 재부팅·터미널 종료 후 접속 유지는 사용자 수동 검증이며 근거와 한계는 운영 문서 참조 |
+| [지식 가져오기 상세 설계](design/knowledge-sync.md) | 3단계 계약 초안과 가상 JSON 예시. scope 관리·import API·지식 DB는 미구현 |
 
 앱의 공통 정책은 이 문서에서 관리하고 실행 순서와 진행 상태는 구현 계획에서 관리합니다. 상세 설계는 공통 정책을 참조하며 같은 규칙을 단계마다 복제하지 않습니다. 아직 작성되지 않은 상세 계약은 구현 계획의 확정 시점에 맞춰 작성합니다. 합의된 범위·비용·사용자 동작을 변경할 때는 변경 이유와 영향을 검토하고 문서를 함께 갱신합니다.
 
@@ -85,6 +86,8 @@ Redis·Celery·메시지 브로커·마이크로서비스는 기본 구성에 �
 시각은 DB에 UTC의 `TIMESTAMPTZ`로 보존하고, 일일 세션과 월 예산의 달력 경계는 `Asia/Seoul`로 계산합니다. 금액은 `Decimal`·`NUMERIC` 같은 정확한 십진 표현을 사용합니다.
 
 ## 5. 지식 가져오기와 출제 자격
+
+scope 등록·파일 스키마·인증·오류·반영 절차는 [지식 가져오기 상세 설계](design/knowledge-sync.md)의 초안으로 구체화합니다. 등록 관리는 관리자 API·DB로 하고, 환경변수는 고정된 export root를 지정합니다. 같은 Vault의 개념·Claim은 동시에 하나의 scope에만 소속됩니다. 새 스냅샷 가져오기에 실패하면 기존 지식·학습 이력을 보존하고 정상 동기화까지 해당 scope의 새 출제를 차단합니다.
 
 관리자 API `POST /api/v1/knowledge/imports`가 앱 내부 sync 서비스를 직접 호출합니다. 요청은 `{"manifest_id":"knowledge-r42"}`처럼 식별자만 전달합니다. 서버에 등록한 export root와 ID 매핑으로 파일을 찾아 읽으며 임의 절대 경로·명령·스냅샷 본문 업로드를 받지 않습니다. CLI subprocess나 같은 서버로의 HTTP 재전송을 실행하지 않습니다.
 
