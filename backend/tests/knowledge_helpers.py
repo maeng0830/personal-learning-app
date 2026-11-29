@@ -15,6 +15,13 @@ SCOPE = ExportScope(
 )
 
 
+def assert_error(response, status, code):
+    assert response.status_code == status, response.text
+    assert response.json()["error"]["code"] == code
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-request-id"]
+
+
 def example_document(name="knowledge-r42"):
     return json.loads((EXAMPLES / f"{name}.json").read_bytes())
 

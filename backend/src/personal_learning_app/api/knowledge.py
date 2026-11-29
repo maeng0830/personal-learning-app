@@ -1,22 +1,43 @@
+import logging
 import re
 from datetime import UTC
 from typing import Annotated, Self
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import Field, ValidationError, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from personal_learning_app.api.auth import (
     COOKIE_NAME,
     ReadyDatabase,
     read_json,
+    ready_database,
     require_origin,
 )
 from personal_learning_app.auth import AuthError, require_admin_session, require_csrf
-from personal_learning_app.knowledge import MAX_REVISION, ExportModel, ExportScope
-from personal_learning_app.knowledge_imports import register_scope, update_scope
+from personal_learning_app.knowledge import (
+    MANIFEST_ID_PATTERN,
+    MAX_REVISION,
+    ExportModel,
+    ExportScope,
+    ExportValidationError,
+)
+from personal_learning_app.knowledge_files import load_export
+from personal_learning_app.knowledge_imports import (
+    ImportTicket,
+    KnowledgeImportError,
+    fail_import,
+    finish_import,
+    register_scope,
+    start_import,
+    update_scope,
+)
 from personal_learning_app.knowledge_models import KnowledgeImport, KnowledgeScope
+
+logger = logging.getLogger(__name__)
 
 
 def reject_authorization(request: Request) -> None:
@@ -25,10 +46,10 @@ def reject_authorization(request: Request) -> None:
         raise AuthError(403, code, "관리자 세션으로 요청해 주세요.")
 
 
-router = APIRouter(prefix="/api/v1/knowledge/scopes", dependencies=[Depends(reject_authorization)])
+router = APIRouter(prefix="/api/v1/knowledge", dependencies=[Depends(reject_authorization)])
 
 
-async def scope_body(request: Request) -> dict:
+async def knowledge_body(request: Request) -> dict:
     try:
         return await read_json(request)
     except AuthError as error:
@@ -37,7 +58,7 @@ async def scope_body(request: Request) -> dict:
         raise
 
 
-JsonBody = Annotated[dict, Depends(scope_body)]
+JsonBody = Annotated[dict, Depends(knowledge_body)]
 
 
 class ScopeRegistration(ExportScope):
@@ -55,6 +76,10 @@ class ScopeUpdate(ExportModel):
         if not fields or any(getattr(self, field) is None for field in fields):
             raise ValueError("A non-null configuration change is required")
         return self
+
+
+class ImportRequest(ExportModel):
+    manifest_id: Annotated[str, Field(pattern=MANIFEST_ID_PATTERN)]
 
 
 def _admin(request: Request, session: Session, *, write: bool = False) -> None:
@@ -76,6 +101,18 @@ def _input(model, body):
         raise AuthError(422, "INVALID_INPUT", "입력 형식을 확인해 주세요.") from None
 
 
+def _head_payload(head: KnowledgeImport | None) -> dict | None:
+    if head is None:
+        return None
+    return {
+        "import_id": str(head.id),
+        "manifest_id": head.manifest_id,
+        "export_revision": head.export_revision,
+        "manifest_sha256": head.manifest_sha256,
+        "applied_at": head.applied_at.astimezone(UTC).isoformat(),
+    }
+
+
 def _payload(scope: KnowledgeScope, head: KnowledgeImport | None) -> dict:
     return {
         "scope_key": scope.scope_key,
@@ -87,19 +124,11 @@ def _payload(scope: KnowledgeScope, head: KnowledgeImport | None) -> dict:
         "sync_state": scope.sync_state,
         "requires_new_revision": scope.requires_new_revision,
         "last_error_code": scope.last_error_code,
-        "head": None
-        if head is None
-        else {
-            "import_id": str(head.id),
-            "manifest_id": head.manifest_id,
-            "export_revision": head.export_revision,
-            "manifest_sha256": head.manifest_sha256,
-            "applied_at": head.applied_at.astimezone(UTC).isoformat(),
-        },
+        "head": _head_payload(head),
     }
 
 
-@router.get("")
+@router.get("/scopes")
 def list_scopes(request: Request, database: ReadyDatabase) -> dict:
     with Session(database.engine) as session, session.begin():
         _admin(request, session)
@@ -112,7 +141,7 @@ def list_scopes(request: Request, database: ReadyDatabase) -> dict:
     return result
 
 
-@router.post("", status_code=201, dependencies=[Depends(require_origin)])
+@router.post("/scopes", status_code=201, dependencies=[Depends(require_origin)])
 def create_scope(request: Request, database: ReadyDatabase, body: JsonBody) -> dict:
     data = _input(ScopeRegistration, body)
     mapping = ExportScope.model_validate(data.model_dump(exclude={"enabled"}))
@@ -124,7 +153,7 @@ def create_scope(request: Request, database: ReadyDatabase, body: JsonBody) -> d
     return result
 
 
-@router.patch("/{scope_key}", dependencies=[Depends(require_origin)])
+@router.patch("/scopes/{scope_key}", dependencies=[Depends(require_origin)])
 def change_scope(scope_key: str, request: Request, database: ReadyDatabase, body: JsonBody) -> dict:
     if re.fullmatch(r"[a-z][a-z0-9_]{0,31}", scope_key) is None:
         raise AuthError(422, "INVALID_INPUT", "입력 형식을 확인해 주세요.")
@@ -140,3 +169,117 @@ def change_scope(scope_key: str, request: Request, database: ReadyDatabase, body
         result = _payload(scope, head)
         _admin(request, session, write=True)
     return result
+
+
+def _import_payload(
+    imported: KnowledgeImport, scope: KnowledgeScope, head: KnowledgeImport | None
+) -> dict:
+    return {
+        "import_id": str(imported.id),
+        "outcome": "APPLIED",
+        "scope_key": scope.scope_key,
+        "vault_id": imported.vault_id,
+        "scope_id": scope.scope_id,
+        "manifest_id": imported.manifest_id,
+        "manifest_sha256": imported.manifest_sha256,
+        "size_bytes": imported.size_bytes,
+        "export_revision": imported.export_revision,
+        "schema_version": imported.schema_version,
+        "adapter_version": imported.adapter_version,
+        "generated_at": imported.generated_at.astimezone(UTC).isoformat(),
+        "applied_at": imported.applied_at.astimezone(UTC).isoformat(),
+        "head": _head_payload(head),
+        "sync_state": scope.sync_state,
+        "requires_new_revision": scope.requires_new_revision,
+        "changes": imported.changes,
+        "follow_up_status": "NOT_REQUIRED",
+    }
+
+
+def _record_failure(
+    request: Request, database: ReadyDatabase, ticket: ImportTicket, code: str
+) -> None:
+    try:
+        ready_database(request)
+        with Session(database.engine) as session, session.begin():
+            fail_import(session, ticket, code)
+    except AuthError, SQLAlchemyError:
+        raise
+    except Exception:
+        logger.error(
+            "knowledge_import_failure_unavailable",
+            exc_info=True,
+            extra={"request_id": request.state.request_id, "error_code": "IMPORT_UNAVAILABLE"},
+        )
+        raise KnowledgeImportError("IMPORT_UNAVAILABLE") from None
+
+
+@router.post("/imports", dependencies=[Depends(require_origin)])
+def create_import(
+    request: Request, response: Response, database: ReadyDatabase, body: JsonBody
+) -> dict:
+    data = _input(ImportRequest, body)
+    with Session(database.engine) as session, session.begin():
+        _admin(request, session, write=True)
+        ticket = start_import(session, data.manifest_id)
+        _admin(request, session, write=True)
+    try:
+        # DB 연결과 인증 잠금을 반환한 뒤 등록된 export만 읽습니다.
+        validated = load_export(
+            request.app.state.settings.knowledge_export_dir,
+            scope=ticket.scope,
+            manifest_id=ticket.manifest_id,
+            now=ticket.started_at,
+        )
+        ready_database(request)
+        with Session(database.engine) as session, session.begin():
+            _admin(request, session, write=True)
+            result = finish_import(session, ticket, validated)
+            imported = session.get(KnowledgeImport, result.import_id)
+            scope = session.get(KnowledgeScope, ticket.scope.scope_key)
+            head = session.get(KnowledgeImport, result.head_import_id)
+            payload = _import_payload(imported, scope, head)
+            payload.update(outcome=result.outcome, changes=result.changes)
+            _admin(request, session, write=True)
+            if ticket.expires_at <= session.scalar(select(func.clock_timestamp())):
+                raise KnowledgeImportError("IMPORT_REPLACED")
+    except AuthError:
+        # 인증·준비 검사 실패로 새 상태를 쓰지 않습니다. 먼저 commit한 동기화 의도는 남습니다.
+        raise
+    except (ExportValidationError, KnowledgeImportError) as error:
+        _record_failure(request, database, ticket, error.code)
+        raise KnowledgeImportError(error.code) from None
+    except SQLAlchemyError:
+        _record_failure(request, database, ticket, "DATABASE_UNAVAILABLE")
+        raise
+    except Exception:
+        logger.error(
+            "knowledge_import_unavailable",
+            exc_info=True,
+            extra={"request_id": request.state.request_id, "error_code": "IMPORT_UNAVAILABLE"},
+        )
+        _record_failure(request, database, ticket, "IMPORT_UNAVAILABLE")
+        raise KnowledgeImportError("IMPORT_UNAVAILABLE") from None
+    response.status_code = 201 if result.outcome == "APPLIED" else 200
+    return payload
+
+
+@router.get("/imports/{import_id}")
+def get_import(import_id: str, request: Request, database: ReadyDatabase) -> dict:
+    try:
+        identifier = UUID(import_id)
+    except ValueError:
+        raise AuthError(422, "INVALID_INPUT", "입력 형식을 확인해 주세요.") from None
+    with Session(database.engine) as session, session.begin():
+        _admin(request, session)
+        imported = session.get(KnowledgeImport, identifier)
+        if imported is None:
+            raise KnowledgeImportError("IMPORT_NOT_FOUND")
+        scope = session.get(KnowledgeScope, imported.scope_key)
+        head = (
+            session.get(KnowledgeImport, scope.current_import_id)
+            if scope.current_import_id
+            else None
+        )
+        payload = _import_payload(imported, scope, head)
+    return payload

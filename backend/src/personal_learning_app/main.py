@@ -88,7 +88,22 @@ def create_app(settings: Settings | None = None, frontend_dist: Path | None = No
         errors = {
             "INVALID_INPUT": (422, "입력 형식을 확인해 주세요."),
             "SCOPE_NOT_FOUND": (404, "등록된 범위를 찾지 못했습니다."),
+            "IMPORT_NOT_FOUND": (404, "반영 이력을 찾지 못했습니다."),
+            "MANIFEST_NOT_FOUND": (404, "게시된 export를 찾지 못했습니다."),
             "CONFIGURATION_CONFLICT": (409, "등록 정보와 설정 버전을 확인해 주세요."),
+            "SCOPE_DISABLED": (409, "비활성화된 범위입니다."),
+            "IMPORT_IN_PROGRESS": (409, "같은 범위의 가져오기가 진행 중입니다."),
+            "IMPORT_REPLACED": (409, "가져오기 점유가 만료되거나 교체됐습니다."),
+            "MANIFEST_CONFLICT": (409, "같은 manifest ID에 다른 파일을 사용할 수 없습니다."),
+            "REVISION_CONFLICT": (409, "이미 반영한 revision과 충돌합니다."),
+            "STALE_REVISION": (409, "현재보다 오래된 revision입니다."),
+            "SCOPE_OWNERSHIP_CONFLICT": (409, "다른 범위에서 소유한 지식입니다."),
+            "VERIFICATION_CONFLICT": (409, "기존 검증 이력과 충돌합니다."),
+            "INPUT_TOO_LARGE": (413, "요청이나 export가 너무 큽니다."),
+            "EXPORT_INVALID": (422, "export 형식과 참조를 확인해 주세요."),
+            "HASH_MISMATCH": (422, "export의 파일과 내용 hash를 확인해 주세요."),
+            "UNSUPPORTED_SCHEMA": (422, "지원하지 않는 export 스키마입니다."),
+            "IMPORT_UNAVAILABLE": (503, "지금은 지식을 가져오지 못했습니다."),
         }
         status, message = errors.get(error.code, (503, "잠시 후 다시 시도해 주세요."))
         code = error.code if error.code in errors else "IMPORT_UNAVAILABLE"
