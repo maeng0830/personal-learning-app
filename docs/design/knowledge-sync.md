@@ -4,7 +4,7 @@
 
 전체 흐름은 **관리자가 scope 등록 → Vault 측 지식 export 완성 → 앱 소유 연동 또는 관리자가 manifest ID로 요청 → 앱이 등록 폴더를 읽고 검증 → 전체 스냅샷 활성화 → 현재 출제 자격 조회**입니다. 파일 읽기·형식 검사는 앱이 수행하고 기술적 사실 검증과 원본 수정은 Vault 측 책임으로 유지합니다.
 
-**작성일: 2026-11-29. 상태: 파일·스냅샷 검증, 지식 DB·내부 반영 함수와 scope 관리의 관리자 API를 구현했습니다.** 공유 가능한 가상 JSON 예시로 파서·파일 경계와 PostgreSQL 반영을 검증합니다. import 인증/API·출제 게이트·실행자 토큰과 복원 준비 기능은 아직 구현되지 않은 설계 계약입니다. 아래 scope 관리 API와 후속 import API 예시를 구분하며 실제 Vault 호환성은 별도 검증 대상입니다.
+**작성일: 2026-11-29. 상태: 파일·스냅샷 검증, 지식 DB·원자적 반영과 관리자 세션 기반 scope 관리·가져오기·이력 조회 API를 구현했습니다.** 공유 가능한 가상 JSON으로 계약을 검증합니다. 실행자 토큰·출제 게이트·복원 준비 기능은 아직 구현되지 않은 설계 계약입니다. 실제 Vault 호환성과 운영 배포는 별도 검증 대상입니다.
 
 ## 1. 결정과 적용 범위
 
@@ -178,6 +178,8 @@ null이 아닌 검증 record ID는 같은 Vault 안에서 한 Claim·revision에
 
 관리자 브라우저는 기존 세션·정확한 Origin·JSON·CSRF로 변경 API를 사용합니다. [실행·인증 설계](runtime-and-auth.md)의 **관리자 → 세션 → 업무 데이터** 잠금과 commit 직전 재검사를 그대로 적용합니다. JSON 읽기는 기존 4 KiB 제한·비밀값 비노출 규칙을 재사용합니다.
 
+현재는 관리자 세션 경로를 구현했습니다. 아래 import 전용 Bearer 토큰의 발급·폐기·허용 scope 검증은 후속 계약입니다. 현재 가져오기·이력 조회도 Authorization 헤더를 거부하며 Cookie와 혼용해 관리자 인증을 우회할 수 없습니다.
+
 앱 소유 바깥 연동은 import 전용 Bearer 토큰을 사용합니다. 토큰은 특정 등록 scope 집합에만 `POST /api/v1/knowledge/imports` 권한을 갖고, 등록 관리·지식 전체 조회·관리자 세션·퀴즈 API에는 사용할 수 없습니다.
 
 - 32 random bytes 이상의 비밀값을 만들고 DB에는 SHA-256 digest만 저장합니다. 발급·폐기는 로컬 관리 명령으로 수행하도록 구현하며 비밀값은 소유자 전용 `0600` 파일로 한 번 저장합니다. 인자·API 응답·로그·브라우저 저장소에 원문을 넣지 않습니다.
@@ -190,11 +192,13 @@ null이 아닌 검증 record ID는 같은 Vault 안에서 한 Claim·revision에
 
 ### 5.2 import와 조회
 
-아래 import API와 import 이력 조회는 후속 구현 계약입니다. 위의 scope 관리 API와 달리 아직 호출 가능한 기능이 아닙니다.
+아래 API는 관리자 세션으로 호출할 수 있습니다. 현재 코드를 빌드·migration한 앱에서 사용하며 가져오기 UI는 제공하지 않습니다. 자동 기동·설정 저장·GET 조회가 POST를 대신 실행하지 않습니다.
 
 ```http
 POST /api/v1/knowledge/imports
 Content-Type: application/json
+Origin: http://localhost:18080
+X-CSRF-Token: <관리자 세션의 CSRF 토큰>
 ```
 
 ```json
@@ -203,7 +207,11 @@ Content-Type: application/json
 
 새 반영은 commit 뒤 `201`·`APPLIED`, 중복은 `200`·`NOOP`입니다. 응답에는 `import_id` UUID, manifest ID/hash, Vault/scope ID, 반영한 export revision, commit 시점의 scope head, 추가/변경/비활성 수와 `follow_up_status`를 포함합니다. 전체 파일이나 토큰은 돌려주지 않습니다. 후속 학습 작업이 없는 3단계의 `follow_up_status`는 `NOT_REQUIRED`입니다. 4단계 이후 작업이 생기면 지식 반영과 후속 처리 완료를 구분합니다.
 
+응답 필드는 `import_id`, `outcome`, `scope_key`, `vault_id`, `scope_id`, `manifest_id`, `manifest_sha256`, `size_bytes`, `export_revision`, `schema_version`, `adapter_version`, UTC `generated_at`·`applied_at`, `head`, `sync_state`, `requires_new_revision`, `changes`, `follow_up_status`입니다. `head`는 scope 조회와 같은 요약 객체입니다. `changes`는 `concepts`·`claims`별 `added`·`changed`·`deactivated` 수이며, POST의 `NOOP`에서는 `{}`입니다. `NOOP`여도 신규 실패가 남은 scope의 동기화 차단은 유지될 수 있으므로 `sync_state`와 현재 head를 함께 확인합니다.
+
 `GET /api/v1/knowledge/imports/{import_id}`와 `GET /api/v1/knowledge/scopes`는 관리자 세션의 읽기 전용 조회입니다. 파일 재검사·import·job 등록·LLM 호출을 수행하지 않습니다. 현재 head라는 응답도 이후 import가 commit되면 달라질 수 있습니다.
+
+import 이력 GET은 성공한 불변 이력의 `outcome=APPLIED`와 원래 반영 당시의 `changes`를 반환합니다. 마지막 POST가 `NOOP`였더라도 기존 이력을 다시 적용했다는 뜻이 아닙니다. `head`·동기화 상태는 조회 시점 scope의 현재 값이며 과거 import를 조회해도 head를 되돌리지 않습니다. 존재하지 않는 UUID는 `404 IMPORT_NOT_FOUND`, 잘못된 UUID 형식은 입력값을 포함하지 않는 `422 INVALID_INPUT`입니다. 실패 요청마다 새 import 이력 행을 만들지는 않습니다.
 
 | HTTP·코드 | 의미 |
 |---|---|
@@ -253,13 +261,15 @@ scope 상태는 `EMPTY`, `SYNCING`, `READY`, `BLOCKED`이며 enabled와 별개�
 
 점유에는 요청 manifest ID·직전 상태·`requires_new_revision`을 함께 보존합니다. 아직 성공 이력이 없는 ID를 시도할 때는 새 revision이 필요하다는 표시를 파일 읽기 전에 설정해, 읽는 중 종료된 요청을 기존 head의 NOOP로 우회하지 못하게 합니다. 정상 형식의 stale revision으로 판명되면 자기 점유 아래에서 직전 상태·표시로 복원할 수 있습니다. 만료된 점유를 회수할 때는 미완료 요청의 차단 표시를 계승하고 복원 기준 상태를 `BLOCKED`로 둡니다.
 
-파일 검사는 DB 트랜잭션 밖에서 수행합니다. 최종 트랜잭션은 등록 버전·enabled·점유 token·만료·인증을 다시 검사합니다. 이전 실행이 늦게 끝나도 새 점유자의 상태·head를 바꾸지 못하며, 실패 처리도 자기 token을 소유한 경우에만 수행합니다. 점유 시간 내 반영하지 못하면 전체 rollback하고 `BLOCKED`를 유지합니다.
+파일 검사는 DB 트랜잭션 밖에서 수행합니다. 최종 트랜잭션은 등록 버전·enabled·점유 token·만료·인증을 다시 검사합니다. 응답 구성과 최종 인증 검사 뒤에도 commit 직전에 DB 시각으로 요청 점유의 만료를 다시 확인합니다. 신규 반영과 NOOP 모두 이 시점에 만료됐다면 `409 IMPORT_REPLACED`로 전체 rollback하고 자기 점유만 실패 처리합니다. 이전 실행이 늦게 끝나도 새 점유자의 상태·head를 바꾸지 못하며, 실패 처리도 자기 token을 소유한 경우에만 수행합니다. 점유 시간 내 반영하지 못하면 기존 head·이력을 보존하고 `BLOCKED`를 유지합니다.
 
 새 artifact 또는 현재 head의 파일 누락·hash/스키마/내용 오류는 `BLOCKED`로 끝내고 마지막 성공 head와 버전·학습 이력은 유지합니다. 인증 실패·알 수 없는 scope는 차단 상태를 쓰지 않습니다. 현재 head보다 오래된 성공 artifact의 재요청은 파일 오류가 있어도 현재 head의 무효 근거로 사용하지 않으며, 정상 형식의 stale revision과 함께 직전 상태를 보존합니다. 시작 전에 `BLOCKED`였다면 과거 요청이 그 차단을 해제하지도 않습니다.
 
 새로운 성공 FULL 스냅샷은 `READY`를 회복합니다. 기존 head와 같은 artifact가 손상됐다가 복구된 경우에는 해당 head의 동일 ID/hash 재검증으로도 회복할 수 있습니다. 다만 미반영 신규 artifact의 실패가 남아 있거나 아래 DB 복원 후 재동기화가 필요하면 과거/현재 head 재전송만으로 우회하지 못하게 `requires_new_revision`을 보존하고, 더 높은 revision의 성공 반영으로 회복합니다. `NOOP`의 지식 무변경과 동기화 상태 회복은 구분하여 응답합니다.
 
 DB 오류로 실패 상태를 마무리하지 못해도 먼저 기록한 `SYNCING` 의도는 남습니다. 점유 만료만으로 `READY`로 되돌리지 않습니다. 외부 호출자는 같은 ID를 재전달하거나 올바른 최신 스냅샷을 명시적으로 요청해야 합니다. 실패 기록은 안전한 오류 코드와 request ID로 연결하며 꺼진 앱에 대기 작업이 등록됐다고 표시하지 않습니다.
+
+가져오기 API는 파일 검사 뒤 DB·schema 준비와 인증을 다시 확인합니다. 최종 인증·준비 검사에 실패하면 신규 지식을 반영하지 않고, 그 실패를 근거로 별도 차단 상태를 쓰지도 않습니다. 시작 트랜잭션에서 먼저 commit한 `SYNCING`과 점유는 남으며, 유효한 후속 요청이 만료된 점유를 회수해야 합니다. 이미 진행 중인 요청·초기 인증 실패·알 수 없는 scope는 새 점유를 만들지 않습니다. 파일/내용 오류·반영 충돌·예상하지 못한 처리 오류는 rollback 뒤 별도 트랜잭션으로 자기 점유만 마무리합니다. 실패 기록이 DB/schema 장애로 불가능하면 503을 반환하고 성공을 주장하지 않습니다.
 
 ### 6.2 성공 반영과 동시성
 
@@ -337,15 +347,16 @@ DB 백업은 생성 시점의 일관된 데이터이며 Vault의 현재 상태�
 
 ```text
 호출자의 짧은 Session.begin 트랜잭션
-  → 인증 확인(후속 연결) → start_import: enabled·등록 확인, 점유 기록
+  → 관리자 인증 확인 → start_import: enabled·등록 확인, 점유 기록 → commit 직전 인증 재확인
   → commit하고 DB 연결 반환
 DB 트랜잭션 밖
   → load_export(ticket의 scope·manifest ID·DB 기준 시각)
   → parse_export → ValidatedExport
 호출자의 새 Session.begin 트랜잭션
-  → 인증 재확인(후속 연결) → finish_import: 점유·충돌 재확인, 원자적 반영
+  → DB/schema 준비·관리자 인증 재확인 → finish_import: 점유·충돌 재확인, 원자적 반영
+  → commit 직전 인증 재확인 → DB 시각 기준 점유 만료 재확인
   → commit 뒤 성공 반환
-실패 시 반영 트랜잭션 rollback
+파일/반영 오류 시 반영 트랜잭션 rollback
   → 별도 Session.begin에서 fail_import: 자기 점유일 때만 상태 마무리
 ```
 
@@ -355,13 +366,15 @@ DB 트랜잭션 밖
 
 내부 함수들은 인증을 대신하지 않습니다. 현재 [scope API](../../backend/src/personal_learning_app/api/knowledge.py)가 `register_scope`·`update_scope`를 관리자 인증과 같은 명시적 트랜잭션에서 호출하며 변경 전·commit 직전에 인증과 CSRF를 확인합니다. API가 인증·DB 준비·입력 오류를 안전한 코드로 반환하고 `Cache-Control: no-store`를 적용합니다. 기존 로그아웃도 같은 인증 검증 함수를 사용하면서 세션 배타 잠금을 유지합니다.
 
-import 흐름은 아직 HTTP 경로에 연결하지 않았습니다. 후속 서비스는 시작·최종 반영 양쪽에서 인증을 확인하고 최종 인증 잠금을 업무 변경의 바깥 트랜잭션에서 유지해야 합니다. 기존 관리자 → 세션 잠금 뒤 Vault → scope → 개념/Claim 순서를 따릅니다. 파일 오류의 `ExportValidationError.code`와 내부 반영의 `KnowledgeImportError.code`만 실패 상태에 사용하고 원문·파일 경로·SQL 예외를 노출하지 않습니다. 실패 기록 자체가 DB 장애로 불가능하면 성공으로 보고하지 않으며 먼저 commit한 `SYNCING` 의도가 남습니다.
+현재 같은 API 모듈의 `create_import`가 이 흐름을 직접 조합합니다. 파일 검사 전후에 독립적인 Session을 사용하고 파일 검사 중에는 연결·인증 행 잠금을 유지하지 않습니다. 최종 인증 잠금은 업무 변경과 같은 바깥 트랜잭션에서 유지하며 관리자 → 세션 → Vault → scope → 개념/Claim 순서를 따릅니다. `get_import`는 DB 이력만 조회합니다. 파일 오류의 `ExportValidationError.code`와 내부 반영의 `KnowledgeImportError.code`를 안전한 HTTP 오류로 변환하고 원문·파일 경로·SQL 예외를 노출하지 않습니다. 실패 기록 자체가 불가능하면 먼저 commit한 `SYNCING` 의도를 보존합니다.
 
-형식상 유효한 미검증·미학습·만료 지식도 이력으로 저장할 수 있습니다. `READY`를 출제 승인으로 취급하지 않으며 현재 출제 게이트·import의 관리자/실행자 인증·HTTP 응답·복원 준비 기능은 후속 구현 범위입니다. 문항·작업·앱 소유 학습 승인 테이블과 빈 callback은 미리 추가하지 않았습니다. 내부 import 흐름을 실행 가능한 무인증 운영 CLI/API로 제공하지 않습니다.
+형식상 유효한 미검증·미학습·만료 지식도 이력으로 저장할 수 있습니다. `READY`를 출제 승인으로 취급하지 않으며 현재 출제 게이트·실행자 토큰·복원 준비 기능은 후속 구현 범위입니다. 문항·작업·앱 소유 학습 승인 테이블과 빈 callback은 미리 추가하지 않았습니다. 무인증 운영 CLI/API는 제공하지 않습니다.
 
 [파서 테스트](../../backend/tests/test_knowledge.py)와 [파일 경계 테스트](../../backend/tests/test_knowledge_files.py)는 입력과 파일 접근 경계를 확인합니다. [PostgreSQL 영속화 테스트](../../backend/tests/integration/test_knowledge_storage.py)는 migration·기존 인증 보존·중복·역순·소유권 이동·동시 반영·불변 출처/검증·실패 rollback·만료 회수·늦은 결과·설정 변경 경쟁을 검증합니다. 예시 파일은 테스트 이미지에만 복사하고 runtime 이미지에는 포함하지 않습니다. 실제 실행 결과와 남은 범위는 [운영 문서](../operations.md)에 기록합니다.
 
 [scope HTTP 테스트](../../backend/tests/integration/test_knowledge_scope_api.py)는 관리자 전용 접근·Origin/CSRF·입력/응답 경계·조회 무변경·현재 head 보존과 설정 버전 경쟁을 확인합니다. 실제 PostgreSQL에서 변경 트랜잭션이 로그아웃·재설정과 순서를 지키는지, commit 직전 만료·중간 DB 오류가 등록 전체를 취소하는지도 검증합니다.
+
+[가져오기 HTTP 테스트](../../backend/tests/integration/test_knowledge_import_api.py)는 실제 파일과 PostgreSQL로 APPLIED/NOOP·빈 FULL·이력 조회·파일/내용 오류·충돌을 검증합니다. 파일 검사 중 연결 반환, 인증/설정 변경·점유 교체 뒤 늦은 결과 거부, 최종 인증 중 점유 만료의 신규 반영/NOOP 전체 rollback, 중간 DB 실패·실패 기록 불가·schema 재검사를 포함합니다. 관리자 로그인·오류 확인의 테스트 준비는 scope 테스트와 공유하고 각 테스트는 별도 임시 export 폴더를 사용합니다.
 
 ## 공식 기술 근거
 

@@ -2,7 +2,7 @@
 
 이 문서는 WSL에서 `personal-learning-app`의 실행 기반을 설치하고, DB 스키마를 적용한 뒤 로컬 브라우저로 연결하는 절차를 설명합니다. 시작 순서는 **비밀 설정 생성 → 이미지 빌드 → DB 준비 대기 → migration → 앱 실행**입니다. 설정·보호 경계는 [실행·인증 설계](design/runtime-and-auth.md), 기능별 진행 상태는 [구현 계획](implementation-plan.md)을 따릅니다.
 
-현재 코드는 React 로그인 화면, 인증·health·scope 관리 API, 전용 PostgreSQL과 migration, 로컬 관리자 초기 설정·재설정을 제공합니다. 퀴즈·지식 가져오기 API는 후속 작업입니다. migration은 인증·지식 스키마를 생성하지만 관리자·시도 제한 행·예제 지식을 자동으로 넣지 않습니다. 기존 운영 앱에 반영하려면 아래 업데이트 절차로 이미지를 갱신해야 합니다.
+현재 코드는 React 로그인 화면, 인증·health·scope 관리·지식 가져오기/이력 조회 API, 전용 PostgreSQL과 migration, 로컬 관리자 초기 설정·재설정을 제공합니다. 퀴즈·전용 토큰·출제 게이트·복원 준비 기능은 후속 작업입니다. migration은 인증·지식 스키마를 생성하지만 관리자·시도 제한 행·예제 지식을 자동으로 넣지 않습니다. 기존 운영 앱에 반영하려면 아래 업데이트 절차로 이미지를 갱신해야 합니다.
 
 ## 1. 실행 조건
 
@@ -80,9 +80,17 @@ docker compose exec app python -m personal_learning_app.admin reset-password
 
 ### scope 관리 API
 
-현재 코드의 관리자 API는 `GET/POST /api/v1/knowledge/scopes`, `PATCH /api/v1/knowledge/scopes/{scope_key}`입니다. [요청·응답 계약](design/knowledge-sync.md)에 따라 관리자 세션으로 호출하며 변경 요청에는 정확한 Origin·CSRF 헤더와 JSON이 필요합니다. 등록 UI·import API·실행자 토큰 발급은 아직 제공하지 않습니다. Cookie·CSRF·Authorization을 명령행·로그·공유 자료에 넣지 않습니다.
+현재 코드의 scope 관리 API는 `GET/POST /api/v1/knowledge/scopes`, `PATCH /api/v1/knowledge/scopes/{scope_key}`입니다. [요청·응답 계약](design/knowledge-sync.md)에 따라 관리자 세션으로 호출하며 변경 요청에는 정확한 Origin·CSRF 헤더와 JSON이 필요합니다. 관리 UI·실행자 토큰 발급은 아직 제공하지 않습니다. Cookie·CSRF·Authorization을 명령행·로그·공유 자료에 넣지 않습니다.
 
-등록은 export root 아래 상대 폴더만 지정하며 폴더가 아직 없어도 가능합니다. 등록·조회는 파일을 열거나 폴더를 만들지 않습니다. 경로 변경은 먼저 비활성화한 뒤 현재 `configuration_version`을 전달하며 stale version의 409는 최신 등록을 조회한 후 판단합니다. 경로 변경·미완료 import 취소로 차단된 scope를 재활성화해도 동기화 차단이 해제되지는 않습니다. 현재는 가져오기 API가 없어 scope 등록만으로 지식을 반영하거나 출제를 시작할 수 없습니다.
+등록은 export root 아래 상대 폴더만 지정하며 폴더가 아직 없어도 가능합니다. 등록·조회는 파일을 열거나 폴더를 만들지 않습니다. 경로 변경은 먼저 비활성화한 뒤 현재 `configuration_version`을 전달하며 stale version의 409는 최신 등록을 조회한 후 판단합니다. 경로 변경·미완료 import 취소로 차단된 scope를 재활성화해도 동기화 차단이 해제되지는 않습니다. 등록만으로 지식을 반영하거나 출제를 시작하지 않으며 파일 가져오기는 별도 POST로 요청합니다.
+
+### 관리자 지식 가져오기와 이력 조회
+
+`POST /api/v1/knowledge/imports`는 관리자 세션·정확한 Origin·CSRF와 JSON `{"manifest_id":"knowledge-r42"}`만 받습니다. 서버가 등록 폴더에서 해당 manifest·metadata를 읽고 전체 검증 뒤 반영합니다. 절대 경로·파일 본문·명령은 요청에 넣지 않습니다. 새 반영은 201/APPLIED, 같은 ID/hash의 재요청은 200/NOOP이며 과거 요청으로 최신 head를 되돌리지 않습니다. `GET /api/v1/knowledge/imports/{import_id}`와 scope GET은 DB만 읽고 가져오기·유료 호출을 시작하지 않습니다. 요청·응답의 정확한 필드는 [상세 설계](design/knowledge-sync.md)를 따릅니다.
+
+같은 scope에 유효한 점유가 있으면 409/IMPORT_IN_PROGRESS입니다. 앱 기동·조회가 점유를 자동 회수하거나 실패 파일을 반복해서 읽지 않습니다. 실패한 신규 export 때문에 차단됐다면 현재 head의 NOOP만으로는 해제되지 않을 수 있습니다. 정상적인 최신 FULL을 게시한 뒤 manifest ID로 명시적으로 재요청합니다. 잘못된 파일을 앱이 수정하거나 원본 Vault에 쓰지는 않습니다.
+
+파일 검사 중 연결·인증 잠금은 반환합니다. 그 사이 로그아웃·재설정이 발생하면 최종 반영을 거부하며 먼저 commit한 SYNCING 의도는 남습니다. DB/schema 장애로 실패 상태를 마무리하지 못했을 때도 성공으로 표시하지 않습니다. 유효한 관리자 세션과 정상 DB를 복구한 뒤 만료된 점유를 재요청으로 회수합니다. 등록·가져오기 UI, 전용 토큰·출제 게이트·복원 준비 기능은 아직 없으며 실제 Vault 데이터와 복원 운영을 완료한 것으로 간주하지 않습니다.
 
 ## 3. 중지·재개·업데이트
 
@@ -197,6 +205,7 @@ bash scripts/check-runtime.sh
 - 지식 export의 엄격한 JSON·필드/참조·원문/Claim hash·검증 상태·UTC·상한, symlink/특수 파일 거부·파일/부모 경로 교체·짧은 읽기·파일 증가·descriptor 정리
 - 지식 migration·metadata 일치와 기존 인증 보존, DB 내부 scope 등록·설정 변경, FULL·빈 FULL·중복·역순·충돌·소유권 경쟁·불변 이력·전체 rollback·점유 회수와 늦은 결과 거부
 - scope 관리 HTTP의 세션·Origin/CSRF·Bearer 거부·입력/응답 경계, 설정 버전 경쟁·로그아웃/재설정과 변경의 순서·중간 만료/DB 실패 rollback
+- 가져오기 HTTP의 APPLIED/NOOP·이력 조회·파일 오류·충돌, 파일 검사 중 DB 연결 반환·인증/설정 변경·점유 회수·늦은 결과 거부·실패 기록 불가와 schema 재검사
 - 실제 PostgreSQL의 미적용 스키마 차단·baseline 멱등성·advisory lock·제한된 앱 role·연결 풀 복구
 - 관리자 초기 설정 경쟁·migration 반복 시 기존 해시 보존·재설정 행 잠금·전체 세션 삭제·삭제 실패 시 전체 rollback·업무 데이터 보존·인증 스키마 제약
 - 실제 의사 터미널(PTY)의 숨김 입력·초기 설정·재설정, 파이프 입력 거부·미적용 스키마에서 입력 전 실패
@@ -299,3 +308,13 @@ WSL과 Windows PowerShell에서 `/`, `/health/live`, `/health/ready`, `/api/v1/a
 새 HTTP 테스트는 미인증/만료/자격 버전 불일치/로그아웃/재설정 뒤 접근 거부, Bearer·Cookie 혼용 거부, 정확한 Origin/CSRF, 엄격한 타입·중복 키·크기·경로 제한과 비밀값 비노출을 확인했습니다. 조회의 세션/점유 무변경·정렬·현재 head 응답·설정 변경의 점유 취소, 같은 버전의 동시 변경·동시 등록, 변경이 먼저 잠금을 얻은 경우 무효화의 대기와 무효화가 먼저인 경우 변경 거부도 실제 PostgreSQL에서 확인했습니다. 저장 중 만료·DB 실패는 새 등록과 Vault 생성까지 전부 rollback했습니다.
 
 실제 Vault·LLM·Windows 실사용 검증과 운영 앱 업데이트·운영 DB migration은 수행하지 않았습니다. import 인증/API·출제 게이트·실행자 토큰과 복원 준비 기능, 지식 행을 담은 복원은 후속 범위입니다. scope 관리 API만으로 3단계 전체나 실제 Vault 연동을 완료한 것으로 표시하지 않습니다.
+
+### 관리자 지식 가져오기 API 검증
+
+2026-11-29 관리자 세션 기반 POST 가져오기와 GET 이력 조회를 연결했습니다. 등록된 export의 manifest ID만 받아 점유를 먼저 commit하고, DB 연결·인증 잠금을 반환한 채 파일을 검증한 뒤 별도 트랜잭션에서 DB/schema·인증·점유를 재검사합니다. 최종 commit 직전에는 인증 검사 뒤 DB 시각으로 점유 만료도 확인합니다. 이력 조회는 DB만 읽습니다. scope API의 기존 URL·보호 경계를 유지하고 응답의 head 요약과 관리자 로그인·오류 확인의 테스트 준비를 재사용합니다. 새 migration·의존성·유료 호출은 추가하지 않았습니다.
+
+새 가져오기 HTTP 테스트 54개와 기존 scope 테스트의 집중 검증 **115개**가 통과했습니다. 최종 실행 코드의 `bash scripts/check-runtime.sh`는 통합 테스트 도중 종료 신호 143으로 한 차례 중단됐으며 원인은 확정하지 못했습니다. 코드를 바꾸지 않고 로그·종료 코드를 보존하는 별도 프로세스로 재실행해 종료 코드 **0**으로 완료했습니다. 단위 테스트 **256개**, PostgreSQL 통합 테스트 **204개**, Python 정적/형식 검사·프론트엔드 빌드 확인과 HTTP/DB 중단·복구를 포함합니다. 변경 없는 프론트엔드·잠금 의존성 입력의 빌드 단계는 캐시를 재사용했습니다. 컨테이너 재생성 보존·전체 백업/격리 복원·실제 TTY 재설정·잘린 백업 rollback도 통과했으며 해당 테스트 프로젝트·볼륨·가짜 백업을 정리했습니다.
+
+실제 파일과 PostgreSQL에서 APPLIED/NOOP·빈 FULL·과거 이력 조회·manifest/revision/검증/소유권 충돌을 확인했습니다. 파일 누락·hash·JSON·schema·scope·symlink·크기 오류는 기존 head·지식 이력을 보존했습니다. 파일 검사 중 연결을 보유하지 않는 점과 로그아웃·재설정·만료·설정 변경·점유 교체 뒤의 반영 거부를 검증했습니다. 최종 인증 중 점유가 만료되면 신규 반영·NOOP 모두 409/IMPORT_REPLACED로 전체 rollback하고 기존 head·이력을 보존하는 점을 확인했습니다. 늦은 성공·실패가 새 성공 상태를 덮어쓰지 않는 점, 중간 DB 실패의 전체 rollback, 실패 기록 불가 시 SYNCING 유지와 안전한 503, 파일 검사 뒤 schema 재검사도 포함합니다. 응답·오류 로그에서 토큰·원문·파일 경로·SQL 예외 원문이 노출되지 않는 것을 확인했습니다.
+
+운영 앱 업데이트·운영 DB migration·실제 Vault/LLM·Windows 실사용 검증은 수행하지 않았습니다. 관리 UI·전용 토큰·출제 게이트·복원 준비 기능과 지식 스냅샷 행을 담은 복원은 아직 구현·검증하지 않았습니다. 이번 백업/복원은 기존 인증·가짜 업무 데이터 경로의 재검증이며 실제 지식·토큰 복원 계약 전체를 통과한 결과로 표시하지 않습니다.

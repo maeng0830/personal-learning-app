@@ -6,8 +6,7 @@ from threading import Barrier, Event
 from time import monotonic, sleep
 
 import pytest
-from fastapi.testclient import TestClient
-from knowledge_helpers import encoded_export, example_document
+from knowledge_helpers import assert_error, encoded_export, example_document
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
@@ -16,18 +15,15 @@ from personal_learning_app.auth import (
     AdminCredential,
     AdminSession,
     LoginLimit,
-    initialize_admin,
     logout,
     reset_password,
 )
 from personal_learning_app.knowledge import parse_export
 from personal_learning_app.knowledge_imports import finish_import, start_import
 from personal_learning_app.knowledge_models import KnowledgeImport, KnowledgeScope, KnowledgeVault
-from personal_learning_app.main import create_app
 
 pytestmark = pytest.mark.integration
 PATH = "/api/v1/knowledge/scopes"
-PASSWORD = "test-only-scope-api-password"
 REGISTRATION = {
     "scope_key": "knowledge",
     "vault_id": "vault:demo",
@@ -36,38 +32,12 @@ REGISTRATION = {
 }
 
 
-@pytest.fixture
-def scope_client(database_settings, migrated_engine, frontend_dist):
-    with TestClient(
-        create_app(database_settings, frontend_dist),
-        base_url=database_settings.app_origin,
-        headers={"Origin": database_settings.app_origin},
-    ) as client:
-        yield client
-
-
-@pytest.fixture
-def signed_in(scope_client, migrated_engine):
-    initialize_admin(migrated_engine, PASSWORD)
-    response = scope_client.post("/api/v1/auth/login", json={"password": PASSWORD})
-    assert response.status_code == 200
-    scope_client.headers["X-CSRF-Token"] = response.json()["csrf_token"]
-    return scope_client
-
-
 def counts(engine):
     with Session(engine) as session:
         return tuple(
             session.scalar(select(func.count()).select_from(model))
             for model in (KnowledgeVault, KnowledgeScope, KnowledgeImport)
         )
-
-
-def assert_error(response, status, code):
-    assert response.status_code == status, response.text
-    assert response.json()["error"]["code"] == code
-    assert response.headers["cache-control"] == "no-store"
-    assert response.headers["x-request-id"]
 
 
 def wait_for_auth_lock(engine, pending, table):
@@ -89,11 +59,11 @@ def wait_for_auth_lock(engine, pending, table):
     pytest.fail("Authentication row lock was not observed")
 
 
-def test_admin_required_for_all_scope_endpoints(scope_client, migrated_engine):
+def test_admin_required_for_all_scope_endpoints(knowledge_client, migrated_engine):
     for response in (
-        scope_client.get(PATH),
-        scope_client.post(PATH, json=REGISTRATION),
-        scope_client.patch(
+        knowledge_client.get(PATH),
+        knowledge_client.post(PATH, json=REGISTRATION),
+        knowledge_client.patch(
             PATH + "/unknown", json={"expected_configuration_version": 1, "enabled": False}
         ),
     ):
@@ -101,7 +71,7 @@ def test_admin_required_for_all_scope_endpoints(scope_client, migrated_engine):
     assert counts(migrated_engine) == (0, 0, 0)
 
 
-def test_register_list_and_change_configuration(signed_in, migrated_engine, database_settings):
+def test_register_list_and_change_configuration(signed_in, migrated_engine):
     response = signed_in.post(PATH, json=REGISTRATION)
     assert response.status_code == 201
     first = response.json()
@@ -115,7 +85,8 @@ def test_register_list_and_change_configuration(signed_in, migrated_engine, data
         "head": None,
     }
     assert "set-cookie" not in response.headers
-    assert not (database_settings.knowledge_export_dir / REGISTRATION["relative_dir"]).exists()
+    root = signed_in.app.state.settings.knowledge_export_dir
+    assert not (root / REGISTRATION["relative_dir"]).exists()
     assert signed_in.get(PATH).json() == {"scopes": [first]}
     assert_error(signed_in.post(PATH, json=REGISTRATION), 409, "CONFIGURATION_CONFLICT")
     alias = {**REGISTRATION, "scope_key": "alias"}
