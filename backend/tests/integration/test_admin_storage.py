@@ -14,10 +14,10 @@ from personal_learning_app.auth import (
     AdminCredential,
     AdminError,
     AdminSession,
-    Base,
     initialize_admin,
     reset_password,
 )
+from personal_learning_app.knowledge_models import Base
 
 pytestmark = pytest.mark.integration
 PASSWORD = "test-only-original-password"
