@@ -88,6 +88,7 @@ def create_app(settings: Settings | None = None, frontend_dist: Path | None = No
         errors = {
             "INVALID_INPUT": (422, "입력 형식을 확인해 주세요."),
             "SCOPE_NOT_FOUND": (404, "등록된 범위를 찾지 못했습니다."),
+            "CLAIM_NOT_FOUND": (404, "해당 Vault에서 Claim을 찾지 못했습니다."),
             "IMPORT_NOT_FOUND": (404, "반영 이력을 찾지 못했습니다."),
             "MANIFEST_NOT_FOUND": (404, "게시된 export를 찾지 못했습니다."),
             "CONFIGURATION_CONFLICT": (409, "등록 정보와 설정 버전을 확인해 주세요."),

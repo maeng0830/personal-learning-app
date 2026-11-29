@@ -24,7 +24,10 @@ from personal_learning_app.knowledge import (
     ExportModel,
     ExportScope,
     ExportValidationError,
+    Identifier,
+    Objective,
 )
+from personal_learning_app.knowledge_eligibility import claim_eligibility
 from personal_learning_app.knowledge_files import load_export
 from personal_learning_app.knowledge_imports import (
     ImportTicket,
@@ -80,6 +83,12 @@ class ScopeUpdate(ExportModel):
 
 class ImportRequest(ExportModel):
     manifest_id: Annotated[str, Field(pattern=MANIFEST_ID_PATTERN)]
+
+
+class EligibilityRequest(ExportModel):
+    scope_key: Annotated[str, Field(pattern=r"\A[a-z][a-z0-9_]{0,31}\z")]
+    claim_id: Identifier
+    objective: Objective
 
 
 def _admin(request: Request, session: Session, *, write: bool = False) -> None:
@@ -168,6 +177,29 @@ def change_scope(scope_key: str, request: Request, database: ReadyDatabase, body
         )
         result = _payload(scope, head)
         _admin(request, session, write=True)
+    return result
+
+
+@router.get("/scopes/{scope_key}/claims/{claim_id}/eligibility")
+def get_claim_eligibility(
+    scope_key: str,
+    claim_id: str,
+    request: Request,
+    database: ReadyDatabase,
+    objective: str | None = None,
+) -> dict:
+    if (
+        set(request.query_params) != {"objective"}
+        or len(request.query_params.getlist("objective")) != 1
+    ):
+        raise AuthError(422, "INVALID_INPUT", "입력 형식을 확인해 주세요.")
+    data = _input(
+        EligibilityRequest,
+        {"scope_key": scope_key, "claim_id": claim_id, "objective": objective},
+    )
+    with Session(database.engine) as session, session.begin():
+        _admin(request, session)
+        result = claim_eligibility(session, **data.model_dump())
     return result
 
 
