@@ -10,11 +10,13 @@
 
 연동할 Obsidian Vault와 LLM Wiki도 아직 구축되지 않았습니다. 앱은 먼저 계약에 맞춘 예제 export와 정정 요청·결과 데이터로 개발·검증합니다. 실제 Vault의 경로와 내보내기 형식은 Vault 구축 시 확인하며, 그 전까지 실제 Vault 연동은 검증되지 않은 상태로 구분합니다.
 
+3단계는 지식 export의 파서·안전한 파일 읽기와 단위 테스트부터 구현했습니다. scope 관리·지식 DB 반영·import API·출제 게이트는 후속 구현이며, 현재 운영 앱에서 지식을 가져오는 기능은 제공하지 않습니다.
+
 ## 프로젝트 문서
 
 - [아키텍처](docs/architecture.md): 앱의 책임 경계·실행 구조·데이터·인증·학습·LLM 비용 정책을 정의하는 공통 설계입니다.
 - [실행·인증 상세 설계](docs/design/runtime-and-auth.md): 2단계의 버전·설정·Compose·DB/migration·관리자 인증 계약과 실행 기반 검증 범위입니다.
-- [지식 가져오기 상세 설계](docs/design/knowledge-sync.md): 3단계의 scope 등록·manifest 형식·인증·원자적 반영·실패 차단 초안과 가상 JSON 예시입니다. API·DB 구현은 아직 없습니다.
+- [지식 가져오기 상세 설계](docs/design/knowledge-sync.md): 3단계의 scope 등록·manifest 형식·인증·반영·복원 계약과 가상 JSON 예시입니다. 파서·파일 검증을 구현했으며 API·DB는 후속 범위입니다.
 - [실행·운영 문서](docs/operations.md): 최초 설정·기동·개발·테스트와 현재 검증 한계입니다.
 - [구현 계획](docs/implementation-plan.md): 앱 전용 1~7단계의 작업 범위·선행 조건·검증·완료 기준과 진행 상태입니다.
 - [개발 작업 흐름](docs/development-workflow.md): Issue·브랜치·스킬 기반 PR 작성·Codex 리뷰·CI·병합 절차입니다.

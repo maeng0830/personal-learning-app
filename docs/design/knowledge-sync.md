@@ -4,7 +4,7 @@
 
 전체 흐름은 **관리자가 scope 등록 → Vault 측 지식 export 완성 → 앱 소유 연동 또는 관리자가 manifest ID로 요청 → 앱이 등록 폴더를 읽고 검증 → 전체 스냅샷 활성화 → 현재 출제 자격 조회**입니다. 파일 읽기·형식 검사는 앱이 수행하고 기술적 사실 검증과 원본 수정은 Vault 측 책임으로 유지합니다.
 
-**작성일: 2026-11-29. 상태: 설계 초안·공유 가능한 가짜 JSON 예시입니다.** 현재 앱에는 이 문서의 scope 관리·import API·토큰·지식 테이블이 구현되어 있지 않습니다. JSON 문법과 예시 hash 확인을 앱 파서·DB 통합 검증이나 실제 Vault 호환성 검증으로 표현하지 않습니다.
+**작성일: 2026-11-29. 상태: 파일·스냅샷 검증 함수 구현, 나머지는 설계 계약입니다.** 공유 가능한 가상 JSON 예시를 파서·파일 경계 테스트에 사용합니다. scope 관리·import API·토큰·지식 테이블은 아직 구현되어 있지 않습니다. 파서 단위 검증과 DB 통합·실제 Vault 호환성 검증을 구분합니다.
 
 ## 1. 결정과 적용 범위
 
@@ -157,6 +157,7 @@ claim_content_hash = hashlib.sha256(canonical).hexdigest()
 - 그 외에는 양의 revision·안정 record ID·검증 시각이 필요합니다. `valid_until`은 nullable이며 null은 자동 만료 시각을 선언하지 않았다는 뜻입니다. 상태·내용·차단 조건을 생략하는 영구 신뢰 표시는 아닙니다.
 - `VERIFIED`는 현재 Claim hash와 일치해야 하며 비어 있지 않은 근거가 필요합니다. 이 조건을 어긴 `VERIFIED`는 단순 미검증으로 바꾸지 않고 스냅샷 오류로 거부합니다.
 - 근거 항목은 `evidence_id`, `kind`, `reference`(1~2048자), `excerpt`(1~16384자)입니다. kind는 `OFFICIAL_DOCUMENT`, `SPECIFICATION`, `REPRODUCIBLE_TEST`, `OTHER`입니다. `VERIFIED`에는 앞의 세 종류 중 하나 이상이 있어야 합니다. 문서/명세 reference는 HTTPS URL, 테스트 reference는 추적 가능한 식별자입니다. 앱이 URL·명령을 실행하거나 근거를 자동 수집하지 않습니다.
+- 모든 kind의 `reference`와 `excerpt`는 공백뿐인 값을 거부합니다. 일반 공백·탭·줄바꿈·Unicode 공백을 같은 기준으로 검사하며, 본문이 있는 값의 원래 공백을 trim·정규화하여 바꾸지 않습니다.
 - 기존 Claim의 검증 revision은 감소하지 않습니다. 같은 검증 revision·record ID에 다른 내용/hash/판정/근거를 붙이면 충돌입니다. 내용이 바뀌면 검증 revision도 증가시킵니다. 검증 철회는 새 revision의 비허용 status로 전달하고 과거 기록을 삭제하지 않습니다.
 
 null이 아닌 검증 record ID는 같은 Vault 안에서 한 Claim·revision에만 연결됩니다. 이후 import에서 같은 검증 기록을 재참조할 수는 있지만 다른 내용으로 갱신하지 않습니다.
@@ -315,9 +316,29 @@ DB 백업은 생성 시점의 일관된 데이터이며 Vault의 현재 상태�
 
 구현 순서는 **이 문서·예시 검토 → 파서와 파일 경계 → 등록/이력 모델·원자적 반영 → 인증·API와 출제 게이트**입니다. 각 변경에 실제 검증·운영 안내를 추가하며, import API가 없는 현재 상태에서 실행 가능한 운영 명령으로 안내하지 않습니다.
 
+## 9. 현재 구현과 후속 연결
+
+현재 [스냅샷 파서](../../backend/src/personal_learning_app/knowledge.py)와 [파일 읽기](../../backend/src/personal_learning_app/knowledge_files.py)는 다음 내부 흐름을 제공합니다.
+
+```text
+ExportScope + 요청 manifest ID + 호출자가 확보한 UTC 기준 시각
+  → load_export: 등록 root/상대 폴더를 descriptor로 열고 크기 제한 내 읽기
+  → parse_export: 원문 hash·엄격한 스키마·Claim hash·스냅샷 내부 참조 검사
+  → ValidatedExport: 불변 모델·tuple로 보존한 스냅샷과 원문 metadata
+```
+
+`ExportScope`는 등록된 파일 매핑을 전달하는 값 객체이며 DB 등록이나 인증 결과가 아닙니다. `now`는 이후 sync 서비스가 DB에서 확보할 UTC 시각을 명시적으로 전달합니다. 파일 검사 중 DB에 연결하거나 LLM·URL·명령을 호출하지 않습니다. 원본 파일·DB를 쓰지 않으며 파일 오류·JSON/Pydantic 검증 오류는 원문이 없는 `ExportValidationError.code`로 변환합니다.
+
+이 내부 함수는 이번 구현 단위에서 단위 테스트로 검증하며 운영 HTTP 경로에는 아직 연결하지 않습니다. 후속 sync 서비스는 호출 전 인증·enabled·등록 버전·영속 점유를 확인하고, 검증 결과를 반영할 때 다시 인증·점유·scope 소유권·이력 revision을 확인해야 합니다. 파일 검사를 통과했다는 사실만으로 DB 반영이나 출제 자격을 부여하지 않습니다.
+
+검증 상태·학습 선언이 비허용이거나 만료됐어도 형식상 유효하면 저장 대상 스냅샷으로 반환합니다. 현재 출제 게이트, 과거 revision과의 충돌·검증 철회 비교, scope 간 소유권, 누락 비활성화·복구 차단은 후속 DB·서비스 구현 범위입니다.
+
+[파서 테스트](../../backend/tests/test_knowledge.py)와 [파일 경계 테스트](../../backend/tests/test_knowledge_files.py)는 정상·빈 FULL·미검증·비활성·잘못된 타입·hash·참조·상한과 파일 교체·짧은 읽기·symlink·FIFO·소켓·descriptor 정리를 확인합니다. 예시 파일은 테스트 이미지에만 복사하고 runtime 이미지에는 포함하지 않습니다. 검증 실행 결과는 [운영 문서](../operations.md)에 기록합니다.
+
 ## 공식 기술 근거
 
 - [Python 3.14 JSON](https://docs.python.org/3.14/library/json.html): 직렬화 옵션·중복 키/비표준 숫자 처리 방식을 구현할 때 확인합니다.
+- [Pydantic strict mode](https://docs.pydantic.dev/latest/concepts/strict_mode/), [validators](https://docs.pydantic.dev/latest/concepts/validators/): 기존 의존성으로 필드 타입·제약과 스냅샷 내 관계를 검사합니다.
 - [Python 3.14 파일 descriptor API](https://docs.python.org/3.14/library/os.html): `dir_fd`와 파일 열기 플래그의 Linux 동작을 사용합니다.
 - [PostgreSQL 18 잠금](https://www.postgresql.org/docs/18/explicit-locking.html): 행 잠금 충돌과 일관된 잠금 순서를 근거로 삼습니다.
 

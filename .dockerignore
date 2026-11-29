@@ -6,6 +6,10 @@
 !frontend/**
 !scripts/
 !scripts/**
+!docs/
+!docs/examples/
+!docs/examples/knowledge-sync/
+!docs/examples/knowledge-sync/*.json
 **/.env
 **/.env.*
 **/.venv

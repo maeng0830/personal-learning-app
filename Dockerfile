@@ -37,6 +37,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 COPY backend/pyproject.toml ./
 COPY backend/tests/ ./tests/
+COPY docs/examples/knowledge-sync/ /app/docs/examples/knowledge-sync/
 COPY scripts/ /app/scripts/
 ENV PYTEST_ADDOPTS="-p no:cacheprovider" RUFF_CACHE_DIR=/tmp/ruff-cache
 USER 1000:1000
