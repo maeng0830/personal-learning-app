@@ -5,7 +5,7 @@ from threading import Event
 from uuid import uuid4
 
 import pytest
-from knowledge_helpers import SCOPE, assert_error, encoded_export, example_document, metadata_for
+from knowledge_helpers import SCOPE, assert_error, document, metadata_for, publish
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -33,24 +33,6 @@ def import_client(signed_in):
     response = signed_in.post(SCOPES, json=SCOPE.model_dump())
     assert response.status_code == 201
     return signed_in
-
-
-def document(revision=42, *, empty=False):
-    value = example_document("knowledge-r43" if empty else "knowledge-r42")
-    value.update(manifest_id=f"knowledge-r{revision}", export_revision=revision)
-    return value
-
-
-def publish(client, value):
-    folder = client.app.state.settings.knowledge_export_dir / SCOPE.relative_dir
-    folder.mkdir(parents=True, exist_ok=True)
-    raw, meta = encoded_export(value)
-    name = value["manifest_id"]
-    manifest = folder / f"{name}.json"
-    metadata = folder / f"{name}.meta.json"
-    manifest.write_bytes(raw)
-    metadata.write_bytes(meta)
-    return manifest, metadata
 
 
 def post(client, manifest_id="knowledge-r42"):

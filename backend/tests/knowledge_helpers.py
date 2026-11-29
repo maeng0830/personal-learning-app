@@ -40,3 +40,21 @@ def metadata_for(raw, manifest_id="knowledge-r42"):
             "size_bytes": len(raw),
         }
     ).encode("utf-8")
+
+
+def document(revision=42, *, empty=False):
+    value = example_document("knowledge-r43" if empty else "knowledge-r42")
+    value.update(manifest_id=f"knowledge-r{revision}", export_revision=revision)
+    return value
+
+
+def publish(client, value):
+    folder = client.app.state.settings.knowledge_export_dir / SCOPE.relative_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    raw, meta = encoded_export(value)
+    name = value["manifest_id"]
+    manifest = folder / f"{name}.json"
+    metadata = folder / f"{name}.meta.json"
+    manifest.write_bytes(raw)
+    metadata.write_bytes(meta)
+    return manifest, metadata
