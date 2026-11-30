@@ -17,9 +17,9 @@ PASSWORD = "cli-init-11"
 REPLACEMENT = "cli-next-11"
 
 
-def run_terminal(arguments, answers):
+def run_terminal(arguments, answers, *, command=COMMAND):
     master, slave = pty.openpty()
-    process = subprocess.Popen(COMMAND + arguments, stdin=slave, stdout=slave, stderr=slave)
+    process = subprocess.Popen(command + arguments, stdin=slave, stdout=slave, stderr=slave)
     os.close(slave)
     transcript = bytearray()
     pending = list(answers)
@@ -43,8 +43,8 @@ def run_terminal(arguments, answers):
             elif process.poll() is not None:
                 break
         else:
-            pytest.fail("Administrator CLI did not finish within the timeout")
-        assert not pending, "Administrator CLI did not request the expected input"
+            pytest.fail("Local CLI did not finish within the timeout")
+        assert not pending, "Local CLI did not request the expected input"
         return process.wait(timeout=3), transcript.decode()
     finally:
         os.close(master)

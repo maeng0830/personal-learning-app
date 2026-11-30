@@ -154,13 +154,31 @@ def main() -> int:
                         "app",
                         "python",
                         "-m",
+                        "personal_learning_app.recovery",
+                        "prepare-restore",
+                    ]
+                )
+            )
+            print(
+                shlex.join(
+                    command
+                    + [
+                        "run",
+                        "--rm",
+                        "--no-deps",
+                        "app",
+                        "python",
+                        "-m",
                         "personal_learning_app.admin",
                         "reset-password",
                     ]
                 )
             )
             print("관리자가 없는 백업이면 reset-password 대신 init을 실행해 주세요.")
-            print("재설정·검증 전에는 웹 앱을 시작하지 마세요. 격리 DB를 운영에 합치지 않습니다.")
+            print("복원 준비·재설정 실패 시 앱을 시작하지 말고 원인을 해결한 뒤 다시 실행하세요.")
+            print("필요한 import 토큰만 새 파일로 재발급하고 과거 토큰 파일은 사용하지 마세요.")
+            print("각 scope는 현재 상태를 내보낸 새 revision의 FULL 반영 후에만 출제 가능합니다.")
+            print("격리 DB를 운영에 합치지 않습니다.")
             print("격리 복원 검증을 마치고 해당 격리 DB를 삭제할 때만 실행해 주세요:")
             print(shlex.join(command + ["down", "--volumes", "--remove-orphans"]))
         return 0
