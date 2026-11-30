@@ -152,3 +152,18 @@ def test_restore_cli_does_not_accept_existing_project(recovery, monkeypatch):
     with pytest.raises(SystemExit) as error:
         recovery.main()
     assert error.value.code == 2
+
+
+def test_restore_guidance_orders_migration_preparation_and_password_reset(
+    recovery, monkeypatch, capsys
+):
+    monkeypatch.setattr("sys.argv", ["manage-db.py", "restore", "input.dump"])
+    monkeypatch.setattr(recovery, "restore", lambda *_: "pla-restore-example")
+    assert recovery.main() == 0
+    output = capsys.readouterr().out
+    assert output.index("build app") < output.index("alembic upgrade head")
+    assert output.index("alembic upgrade head") < output.index("recovery prepare-restore")
+    assert output.index("recovery prepare-restore") < output.index("admin reset-password")
+    commands = [line for line in output.splitlines() if line.startswith("docker compose")]
+    assert all("-p pla-restore-example" in line for line in commands)
+    assert not any(" up " in line or " -T " in line for line in commands)

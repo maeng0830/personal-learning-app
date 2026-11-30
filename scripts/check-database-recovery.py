@@ -21,6 +21,8 @@ PASSWORD = "recovery-test-original-password"
 
 # 이 검증은 운영에 없는 가짜 업무 테이블을 넣어 인증 테이블 외의 전체 복원도 확인합니다.
 SEED = """
+import runpy
+import sys
 from sqlalchemy import text
 from personal_learning_app.auth import initialize_admin
 from personal_learning_app.settings import Settings
@@ -29,6 +31,9 @@ settings = Settings()
 assert settings.app_env == "test" and settings.postgres_db.startswith("pla_test_")
 database = Database(settings)
 initialize_admin(database.engine, "recovery-test-original-password")
+sys.path[:0] = ["tests", "tests/integration"]
+helpers = runpy.run_path("tests/integration/test_knowledge_recovery.py")
+helpers["seed_restore_data"](database.engine)
 with database.engine.begin() as connection:
     connection.execute(text(
         "CREATE TABLE recovery_sentinel (id bigserial PRIMARY KEY, value jsonb, content bytea)"
@@ -43,7 +48,10 @@ database.engine.dispose()
 
 VERIFY = """
 from sqlalchemy import text
-from personal_learning_app.auth import PASSWORD_HASH, session_status
+from sqlalchemy.orm import Session
+from personal_learning_app.auth import AuthError, PASSWORD_HASH, session_status
+from personal_learning_app.import_auth import require_import_token
+from personal_learning_app.knowledge_eligibility import claim_eligibility
 from personal_learning_app.settings import Settings
 from personal_learning_app.db import Database
 settings = Settings()
@@ -63,6 +71,135 @@ with database.engine.connect() as connection:
     assert credential.credential_version == 1
     assert PASSWORD_HASH.verify("recovery-test-original-password", credential.password_hash)
 assert session_status(database.engine, TOKEN) == EXPECTED_SESSION
+with Session(database.engine) as session, session.begin():
+    try:
+        require_import_token(session, "pla_import_" + "R" * 43, "knowledge")
+    except AuthError as error:
+        assert SOURCE_ADVANCED and error.status == 401
+    else:
+        assert not SOURCE_ADVANCED
+    result = claim_eligibility(session, scope_key="knowledge",
+        claim_id="claim:demo:ready-only", objective="RECALL")
+    assert result["eligible"] == (not SOURCE_ADVANCED)
+    if SOURCE_ADVANCED:
+        assert "NOT_VERIFIED" in result["reasons"]
+    assert session.execute(text("SELECT count(*) FROM knowledge_imports")).scalar_one() == (
+        3 if SOURCE_ADVANCED else 2)
+    assert session.execute(text("SELECT count(*) FROM knowledge_import_tokens")).scalar_one() == 2
+database.engine.dispose()
+"""
+
+ADVANCE_SOURCE = """
+import runpy
+import sys
+from hashlib import sha256
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from personal_learning_app.db import Database
+from personal_learning_app.import_auth import revoke_import_token
+from personal_learning_app.knowledge import parse_export
+from personal_learning_app.knowledge_imports import start_import, finish_import
+from personal_learning_app.knowledge_models import KnowledgeImportToken
+from personal_learning_app.settings import Settings
+settings = Settings()
+assert settings.app_env == "test" and settings.postgres_db.startswith("pla_test_")
+database = Database(settings)
+sys.path[:0] = ["tests", "tests/integration"]
+helpers = runpy.run_path("tests/integration/test_knowledge_recovery.py")
+with Session(database.engine) as session:
+    identifier = session.scalar(select(KnowledgeImportToken.id).where(
+        KnowledgeImportToken.token_hash == sha256(helpers["SECRET"].encode()).digest()))
+assert revoke_import_token(database.engine, identifier)
+value = helpers["document"](43)
+value["claims"][0]["verification"].update(revision=2, status="CONTRADICTED",
+    record_id="verification:demo:ready-only:2")
+with Session(database.engine) as session, session.begin():
+    ticket = start_import(session, "knowledge-r43")
+validated = parse_export(*helpers["encoded_export"](value), scope=ticket.scope,
+    manifest_id=ticket.manifest_id, now=ticket.started_at)
+with Session(database.engine) as session, session.begin():
+    assert finish_import(session, ticket, validated).outcome == "APPLIED"
+database.engine.dispose()
+"""
+
+PREPARE = """
+import runpy
+import sys
+from sqlalchemy.orm import Session
+from personal_learning_app.auth import AuthError
+from personal_learning_app.import_auth import require_import_token
+from personal_learning_app.settings import Settings
+from personal_learning_app.db import Database
+settings = Settings()
+assert settings.app_env == "test" and settings.postgres_db.startswith("pla_test_")
+database = Database(settings)
+sys.path[:0] = ["tests", "tests/integration"]
+helpers = runpy.run_path("tests/integration/test_knowledge_recovery.py")
+terminal = runpy.run_path("tests/integration/test_admin_cli.py")["run_terminal"]
+before = helpers["database_state"](database.engine)
+command = [sys.executable, "-m", "personal_learning_app.recovery"]
+for _ in range(2):
+    status, transcript = terminal(["prepare-restore"],
+        [("RESTORE를 입력하세요: ", "RESTORE")], command=command)
+    assert status == 0 and "복원 준비 완료" in transcript
+    helpers["assert_prepared_preserves_data"](before, helpers["database_state"](database.engine))
+with Session(database.engine) as session, session.begin():
+    try:
+        require_import_token(session, helpers["SECRET"], "knowledge")
+    except AuthError as error:
+        assert error.status == 401
+    else:
+        raise AssertionError("Restored token must be revoked")
+database.engine.dispose()
+"""
+
+RESYNC = """
+import runpy
+import sys
+import tempfile
+from pathlib import Path
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from personal_learning_app.db import Database
+from personal_learning_app.import_auth import issue_import_token, require_import_token
+from personal_learning_app.knowledge import parse_export
+from personal_learning_app.knowledge_eligibility import claim_eligibility
+from personal_learning_app.knowledge_imports import start_import, finish_import
+from personal_learning_app.knowledge_models import KnowledgeScope
+from personal_learning_app.settings import Settings
+settings = Settings()
+assert settings.app_env == "test" and settings.postgres_db.startswith("pla_test_")
+database = Database(settings)
+sys.path[:0] = ["tests", "tests/integration"]
+helpers = runpy.run_path("tests/integration/test_knowledge_recovery.py")
+with tempfile.TemporaryDirectory() as directory:
+    path = Path(directory) / "replacement.token"
+    issue_import_token(database.engine, ["knowledge"], path)
+    token = path.read_text().strip()
+    for revision in (42, 44):
+        with Session(database.engine) as session, session.begin():
+            require_import_token(session, token, "knowledge")
+            ticket = start_import(session, f"knowledge-r{revision}")
+        value = helpers["document"](revision)
+        if revision == 44:
+            value["claims"][0]["verification"].update(revision=2, status="CONTRADICTED",
+                record_id="verification:demo:ready-only:2")
+        validated = parse_export(*helpers["encoded_export"](value),
+            scope=ticket.scope, manifest_id=ticket.manifest_id, now=ticket.started_at)
+        with Session(database.engine) as session, session.begin():
+            require_import_token(session, token, "knowledge")
+            result = finish_import(session, ticket, validated)
+            assert result.outcome == ("NOOP" if revision == 42 else "APPLIED")
+            assert result.sync_state == ("BLOCKED" if revision == 42 else "READY")
+            scope = session.get(KnowledgeScope, "knowledge")
+            assert scope.requires_new_revision == (revision == 42)
+    with Session(database.engine) as session:
+        result = claim_eligibility(session, scope_key="knowledge",
+            claim_id=helpers["CLAIM"], objective="RECALL")
+        assert not result["eligible"] and "NOT_VERIFIED" in result["reasons"]
+        assert all(row.sync_state == "BLOCKED" and row.requires_new_revision
+            for row in session.scalars(select(KnowledgeScope)
+                .where(KnowledgeScope.scope_key != "knowledge")))
 database.engine.dispose()
 """
 
@@ -166,7 +303,13 @@ def main() -> None:
         for _ in range(4):
             assert request("/api/v1/auth/login", {"password": "incorrect-test-password"})[0] == 401
         assert request("/api/v1/auth/login", {"password": PASSWORD})[0] == 429
-        prefix = "TOKEN = " + repr(token) + "\nEXPECTED_SESSION = " + repr(session) + "\n"
+        prefix = (
+            "TOKEN = "
+            + repr(token)
+            + "\nEXPECTED_SESSION = "
+            + repr(session)
+            + "\nSOURCE_ADVANCED = False\n"
+        )
         original_ids = recovery.run(command + ["ps", "--quiet"], stdout=subprocess.PIPE).stdout
         recovery.run(
             command
@@ -183,17 +326,25 @@ def main() -> None:
         )
 
         archive = recovery.backup(env_file, args.project)
+        python_probe(command, ADVANCE_SOURCE, running=True)
+        source_prefix = prefix + "SOURCE_ADVANCED = True\n"
+        python_probe(command, source_prefix + VERIFY, running=True)
         project = isolated_restore(archive)
         target = recovery.compose(env_file, project) + ["-f", str(ROOT / "compose.test.yaml")]
         assert not recovery.run(target + ["ps", "--quiet", "app"], stdout=subprocess.PIPE).stdout
         recovery.run(target + ["build", "app"])
         recovery.run(target + ["run", "--rm", "--no-deps", "app", "alembic", "upgrade", "head"])
         python_probe(target, prefix + VERIFY, running=False)
+        python_probe(target, PREPARE, running=False)
         python_probe(target, prefix + RESET, running=False)
+        python_probe(target, RESYNC, running=False)
         assert request("/api/v1/auth/session") == (200, session)
-        python_probe(command, prefix + VERIFY, running=True)
+        python_probe(command, source_prefix + VERIFY, running=True)
         print(
-            "PASS: whole DB restored in isolation; real TTY reset revokes restored sessions only",
+            "PASS: knowledge and tokens restored in isolation; TTY preparation blocks scopes, "
+            "revokes restored tokens and preserves history; "
+            "TTY reset revokes restored sessions; only fresh FULL resumes a scope "
+            "and withdrawn Claim remains ineligible",
             flush=True,
         )
 
