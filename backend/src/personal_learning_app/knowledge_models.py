@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Integer,
+    LargeBinary,
     Text,
     UniqueConstraint,
     Uuid,
@@ -73,6 +74,32 @@ class KnowledgeScope(Base):
     lease_previous_state: Mapped[str | None] = mapped_column(Text)
     lease_previous_requires_new_revision: Mapped[bool | None] = mapped_column(Boolean)
     last_error_code: Mapped[str | None] = mapped_column(Text)
+
+
+class KnowledgeImportToken(Base):
+    __tablename__ = "knowledge_import_tokens"
+    __table_args__ = (
+        CheckConstraint("octet_length(token_hash) = 32", name="knowledge_import_tokens_hash"),
+        CheckConstraint(
+            "revoked_at IS NULL OR revoked_at >= created_at", name="knowledge_import_tokens_time"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class KnowledgeImportTokenScope(Base):
+    __tablename__ = "knowledge_import_token_scopes"
+
+    token_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("knowledge_import_tokens.id"), primary_key=True
+    )
+    scope_key: Mapped[str] = mapped_column(
+        Text, ForeignKey("knowledge_scopes.scope_key"), primary_key=True
+    )
 
 
 class KnowledgeImport(Base):

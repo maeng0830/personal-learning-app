@@ -18,6 +18,7 @@ from personal_learning_app.api.auth import (
     require_origin,
 )
 from personal_learning_app.auth import AuthError, require_admin_session, require_csrf
+from personal_learning_app.import_auth import require_import_token
 from personal_learning_app.knowledge import (
     MANIFEST_ID_PATTERN,
     MAX_REVISION,
@@ -41,15 +42,29 @@ from personal_learning_app.knowledge_imports import (
 from personal_learning_app.knowledge_models import KnowledgeImport, KnowledgeScope
 
 logger = logging.getLogger(__name__)
+IMPORTS_PATH = "/imports"
 
 
-def reject_authorization(request: Request) -> None:
-    if request.headers.getlist("authorization"):
-        code = "AMBIGUOUS_AUTH" if COOKIE_NAME in request.cookies else "SCOPE_FORBIDDEN"
-        raise AuthError(403, code, "관리자 세션으로 요청해 주세요.")
+def knowledge_auth_boundary(request: Request) -> None:
+    headers = request.headers.getlist("authorization")
+    if not headers:
+        return
+    if request.headers.getlist("cookie"):
+        raise AuthError(403, "AMBIGUOUS_AUTH", "인증 방식을 하나만 사용해 주세요.")
+    if request.method != "POST" or request.scope["route"].path != router.prefix + IMPORTS_PATH:
+        raise AuthError(403, "SCOPE_FORBIDDEN", "관리자 세션으로 요청해 주세요.")
+    if request.headers.getlist("origin"):
+        raise AuthError(403, "ORIGIN_REJECTED", "허용되지 않은 요청입니다.")
+    if len(headers) != 1 or headers[0].partition(" ")[0].lower() != "bearer":
+        raise AuthError(401, "AUTH_REQUIRED", "유효한 import 토큰이 필요합니다.")
 
 
-router = APIRouter(prefix="/api/v1/knowledge", dependencies=[Depends(reject_authorization)])
+def import_origin(request: Request) -> None:
+    if not request.headers.getlist("authorization"):
+        require_origin(request)
+
+
+router = APIRouter(prefix="/api/v1/knowledge", dependencies=[Depends(knowledge_auth_boundary)])
 
 
 async def knowledge_body(request: Request) -> dict:
@@ -108,6 +123,15 @@ def _input(model, body):
         return model.model_validate(body)
     except ValidationError:
         raise AuthError(422, "INVALID_INPUT", "입력 형식을 확인해 주세요.") from None
+
+
+def _import_auth(request: Request, session: Session, manifest_id: str) -> None:
+    authorization = request.headers.getlist("authorization")
+    if authorization:
+        token = authorization[0].partition(" ")[2].lstrip(" ")
+        require_import_token(session, token, manifest_id.split("-", 1)[0])
+    else:
+        _admin(request, session, write=True)
 
 
 def _head_payload(head: KnowledgeImport | None) -> dict | None:
@@ -246,15 +270,15 @@ def _record_failure(
         raise KnowledgeImportError("IMPORT_UNAVAILABLE") from None
 
 
-@router.post("/imports", dependencies=[Depends(require_origin)])
+@router.post(IMPORTS_PATH, dependencies=[Depends(import_origin)])
 def create_import(
     request: Request, response: Response, database: ReadyDatabase, body: JsonBody
 ) -> dict:
     data = _input(ImportRequest, body)
     with Session(database.engine) as session, session.begin():
-        _admin(request, session, write=True)
+        _import_auth(request, session, data.manifest_id)
         ticket = start_import(session, data.manifest_id)
-        _admin(request, session, write=True)
+        _import_auth(request, session, data.manifest_id)
     try:
         # DB 연결과 인증 잠금을 반환한 뒤 등록된 export만 읽습니다.
         validated = load_export(
@@ -265,14 +289,14 @@ def create_import(
         )
         ready_database(request)
         with Session(database.engine) as session, session.begin():
-            _admin(request, session, write=True)
+            _import_auth(request, session, data.manifest_id)
             result = finish_import(session, ticket, validated)
             imported = session.get(KnowledgeImport, result.import_id)
             scope = session.get(KnowledgeScope, ticket.scope.scope_key)
             head = session.get(KnowledgeImport, result.head_import_id)
             payload = _import_payload(imported, scope, head)
             payload.update(outcome=result.outcome, changes=result.changes)
-            _admin(request, session, write=True)
+            _import_auth(request, session, data.manifest_id)
             if ticket.expires_at <= session.scalar(select(func.clock_timestamp())):
                 raise KnowledgeImportError("IMPORT_REPLACED")
     except AuthError:
