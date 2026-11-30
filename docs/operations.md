@@ -2,7 +2,7 @@
 
 이 문서는 WSL에서 `personal-learning-app`의 실행 기반을 설치하고, DB 스키마를 적용한 뒤 로컬 브라우저로 연결하는 절차를 설명합니다. 시작 순서는 **비밀 설정 생성 → 이미지 빌드 → DB 준비 대기 → migration → 앱 실행**입니다. 설정·보호 경계는 [실행·인증 설계](design/runtime-and-auth.md), 기능별 진행 상태는 [구현 계획](implementation-plan.md)을 따릅니다.
 
-현재 코드는 React 로그인 화면, 인증·health·scope 관리·지식 가져오기/이력·출제 자격 조회 API, 전용 PostgreSQL과 migration, 로컬 관리자 초기 설정·재설정을 제공합니다. 퀴즈·전용 토큰·복원 준비 기능은 후속 작업입니다. migration은 인증·지식 스키마를 생성하지만 관리자·시도 제한 행·예제 지식을 자동으로 넣지 않습니다. 기존 운영 앱에 반영하려면 아래 업데이트 절차로 이미지를 갱신해야 합니다.
+현재 코드는 React 로그인 화면, 인증·health·scope 관리·지식 가져오기/이력·출제 자격 조회 API, 전용 PostgreSQL과 migration, 로컬 관리자 초기 설정·재설정을 제공합니다. import 전용 토큰의 로컬 발급·목록·폐기와 Bearer 인증도 제공합니다. 퀴즈·복원 준비 기능은 후속 작업입니다. migration은 인증·지식 스키마를 생성하지만 관리자·시도 제한 행·예제 지식을 자동으로 넣지 않습니다. 기존 운영 앱에 반영하려면 아래 업데이트 절차로 이미지를 갱신해야 합니다.
 
 ## 1. 실행 조건
 
@@ -80,17 +80,17 @@ docker compose exec app python -m personal_learning_app.admin reset-password
 
 ### scope 관리 API
 
-현재 코드의 scope 관리 API는 `GET/POST /api/v1/knowledge/scopes`, `PATCH /api/v1/knowledge/scopes/{scope_key}`입니다. [요청·응답 계약](design/knowledge-sync.md)에 따라 관리자 세션으로 호출하며 변경 요청에는 정확한 Origin·CSRF 헤더와 JSON이 필요합니다. 관리 UI·실행자 토큰 발급은 아직 제공하지 않습니다. Cookie·CSRF·Authorization을 명령행·로그·공유 자료에 넣지 않습니다.
+현재 코드의 scope 관리 API는 `GET/POST /api/v1/knowledge/scopes`, `PATCH /api/v1/knowledge/scopes/{scope_key}`입니다. [요청·응답 계약](design/knowledge-sync.md)에 따라 관리자 세션으로 호출하며 변경 요청에는 정확한 Origin·CSRF 헤더와 JSON이 필요합니다. 관리 UI는 아직 제공하지 않습니다. Cookie·CSRF·Authorization을 명령행·로그·공유 자료에 넣지 않습니다.
 
 등록은 export root 아래 상대 폴더만 지정하며 폴더가 아직 없어도 가능합니다. 등록·조회는 파일을 열거나 폴더를 만들지 않습니다. 경로 변경은 먼저 비활성화한 뒤 현재 `configuration_version`을 전달하며 stale version의 409는 최신 등록을 조회한 후 판단합니다. 경로 변경·미완료 import 취소로 차단된 scope를 재활성화해도 동기화 차단이 해제되지는 않습니다. 등록만으로 지식을 반영하거나 출제를 시작하지 않으며 파일 가져오기는 별도 POST로 요청합니다.
 
 ### 관리자 지식 가져오기와 이력 조회
 
-`POST /api/v1/knowledge/imports`는 관리자 세션·정확한 Origin·CSRF와 JSON `{"manifest_id":"knowledge-r42"}`만 받습니다. 서버가 등록 폴더에서 해당 manifest·metadata를 읽고 전체 검증 뒤 반영합니다. 절대 경로·파일 본문·명령은 요청에 넣지 않습니다. 새 반영은 201/APPLIED, 같은 ID/hash의 재요청은 200/NOOP이며 과거 요청으로 최신 head를 되돌리지 않습니다. `GET /api/v1/knowledge/imports/{import_id}`와 scope GET은 DB만 읽고 가져오기·유료 호출을 시작하지 않습니다. 요청·응답의 정확한 필드는 [상세 설계](design/knowledge-sync.md)를 따릅니다.
+`POST /api/v1/knowledge/imports`는 관리자 세션·정확한 Origin·CSRF 또는 아래 전용 Bearer 인증과 JSON `{"manifest_id":"knowledge-r42"}`만 받습니다. 서버가 등록 폴더에서 해당 manifest·metadata를 읽고 전체 검증 뒤 반영합니다. 절대 경로·파일 본문·명령은 요청에 넣지 않습니다. 새 반영은 201/APPLIED, 같은 ID/hash의 재요청은 200/NOOP이며 과거 요청으로 최신 head를 되돌리지 않습니다. `GET /api/v1/knowledge/imports/{import_id}`와 scope GET은 DB만 읽고 가져오기·유료 호출을 시작하지 않습니다. 요청·응답의 정확한 필드는 [상세 설계](design/knowledge-sync.md)를 따릅니다.
 
 같은 scope에 유효한 점유가 있으면 409/IMPORT_IN_PROGRESS입니다. 앱 기동·조회가 점유를 자동 회수하거나 실패 파일을 반복해서 읽지 않습니다. 실패한 신규 export 때문에 차단됐다면 현재 head의 NOOP만으로는 해제되지 않을 수 있습니다. 정상적인 최신 FULL을 게시한 뒤 manifest ID로 명시적으로 재요청합니다. 잘못된 파일을 앱이 수정하거나 원본 Vault에 쓰지는 않습니다.
 
-파일 검사 중 연결·인증 잠금은 반환합니다. 그 사이 로그아웃·재설정이 발생하면 최종 반영을 거부하며 먼저 commit한 SYNCING 의도는 남습니다. DB/schema 장애로 실패 상태를 마무리하지 못했을 때도 성공으로 표시하지 않습니다. 유효한 관리자 세션과 정상 DB를 복구한 뒤 만료된 점유를 재요청으로 회수합니다. 등록·가져오기 UI, 전용 토큰·복원 준비 기능은 아직 없으며 실제 Vault 데이터와 복원 운영을 완료한 것으로 간주하지 않습니다.
+파일 검사 중 연결·인증 잠금은 반환합니다. 관리자 세션 경로에서는 그 사이 로그아웃·비밀번호 재설정이 발생하면 최종 반영을 거부하며 먼저 commit한 SYNCING 의도는 남습니다. Bearer 경로는 관리자 로그아웃·비밀번호 재설정과 별개이며 토큰을 명시적으로 폐기해야 반영 권한이 사라집니다. DB/schema 장애로 실패 상태를 마무리하지 못했을 때도 성공으로 표시하지 않습니다. 유효한 관리자 세션과 정상 DB를 복구한 뒤 만료된 점유를 재요청으로 회수합니다. 등록·가져오기 UI와 복원 준비 기능은 아직 없으며 실제 Vault 데이터와 복원 운영을 완료한 것으로 간주하지 않습니다.
 
 ### 출제 자격 조회
 
@@ -99,6 +99,34 @@ docker compose exec app python -m personal_learning_app.admin reset-password
 `eligible`과 순서가 고정된 `reasons`, 판정 DB 시각·head/Claim import ID·내용 hash·검증 revision만 반환합니다. 원문·근거 본문·출처 경로·인증 정보는 반환하지 않습니다. 파일 읽기·import·점유 회수·세션 갱신·퀴즈 생성·유료 호출을 수행하지 않습니다. 조회 직후에도 새 import나 만료로 결과가 바뀔 수 있으며 허용 결과를 장기 캐시하지 않습니다. 정확한 필드·오류·판정 조건은 [출제 게이트 계약](design/knowledge-sync.md#7-현재-출제-게이트)을 따릅니다.
 
 USER_AUTHORED라도 현재 학습 hash·유효한 출처·검증·목표·동기화 상태·차단 조건을 모두 충족해야 허용합니다. USER_APPROVED는 6단계의 앱 승인 기록 도입 전까지 APPROVAL_REQUIRED로 보류합니다. 이 API는 검토용 판정이며 실제 문항 생성/사용 시 모든 핵심 Claim을 다시 검사하는 연결은 4단계에서 구현합니다.
+
+### import 전용 토큰의 로컬 관리
+
+새 이미지를 빌드하고 `0005_import_tokens`까지 migration한 DB에서 실행합니다. 실제 운영 토큰이 필요한 시점에만 발급하며 예제·앱 기동·migration은 토큰을 자동 생성하지 않습니다. 아래 명령의 scope 별칭은 미리 관리자 API로 등록되어 있어야 합니다. 파일은 Git/Docker build에서 제외된 `.local/`의 비공개 폴더에 보존합니다. 웹 앱에 비밀 폴더를 상시 마운트하지 않고 발급용 일회성 컨테이너에만 씁니다.
+
+```bash
+install -d -m 700 .local/import-tokens
+docker compose run --rm --no-deps \
+  --volume "$PWD/.local/import-tokens:/private/import-tokens" \
+  app python -m personal_learning_app.import_tokens issue \
+  --scope knowledge --output /private/import-tokens/vault.token
+
+docker compose run --rm --no-deps app python -m personal_learning_app.import_tokens list
+```
+
+발급 stdout의 `token_id`와 목록의 UUID는 비밀 원문이 아닙니다. 파일에는 비밀 한 줄만 있으며 권한은 `0600`입니다. 부모는 실행 사용자 소유·그룹/다른 사용자 권한 없음이어야 하고 기존 파일·symlink·상대 출력 경로는 거부합니다. 여러 scope가 필요하면 발급 때 `--scope`를 반복합니다. 기존 파일의 내용을 stdout·채팅·로그·명령 인자로 복사하지 않습니다.
+
+폐기는 다음 명령의 `TOKEN_ID`를 발급/목록에서 확인한 UUID로 바꿔 실행합니다. 비밀 파일 없이도 폐기할 수 있으며 파일을 삭제하지 않습니다. 이미 폐기된 ID는 동일하게 유지됩니다.
+
+```bash
+docker compose run --rm --no-deps app python -m personal_learning_app.import_tokens revoke TOKEN_ID
+```
+
+별도 연동 프로그램은 비공개 파일을 메모리로 읽어 단일 Authorization Bearer 헤더에 사용하고 Cookie·Origin을 보내지 않습니다. 토큰 원문을 프로그램 인자로 넘기지 않습니다. 지원되는 요청은 JSON manifest ID를 보내는 가져오기 POST뿐이며 scope 관리·이력·출제 자격 조회와 관리자 로그인을 허용하는 자격은 아닙니다. 관리자 브라우저 경로는 기존 세션·정확한 Origin·CSRF를 계속 사용합니다.
+
+토큰은 명시적으로 폐기할 때까지 유효하며 자동 갱신·발급이나 관리자 비밀번호 재설정에 따른 암묵적 폐기는 없습니다. 권한 집합을 바꾸거나 파일을 잃었으면 기존 ID를 폐기하고 새 파일 경로로 발급합니다. 발급 실패 시 DB를 rollback하지만 파일은 경로로 자동 삭제하지 않습니다. inode 확인 뒤 교체된 다른 파일이 삭제되는 일을 방지하기 위한 동작입니다. 파일 쓰기 실패·강제 종료·DB commit 응답 유실 때 잔여 파일 또는 미사용 ID가 남을 수 있습니다. CLI의 실패 안내에 따라 파일을 사용하지 말고 목록을 확인해 불필요한 ID를 폐기한 뒤, 운영자가 파일을 확인·정리하고 새 경로로 재발급합니다. 실패한 파일을 덮어써 재사용하지 않습니다.
+
+복원 준비 기능은 아직 없으므로 현재 토큰·지식 백업의 운영 복원/접근 재개를 완료한 것으로 취급하지 않습니다. 일반 재시작과 복원은 구분하며 복원 후 전체 토큰 폐기·scope 차단·새 FULL 재동기화 절차는 [복원 계약](design/knowledge-sync.md#63-db-복원-후-보안-초기화와-재동기화)의 후속 구현 대상입니다.
 
 ## 3. 중지·재개·업데이트
 
@@ -336,3 +364,13 @@ WSL과 Windows PowerShell에서 `/`, `/health/live`, `/health/ready`, `/api/v1/a
 새 게이트 테스트 **39개**는 허용/불허 조건·복수 사유 순서·만료 직전/동일/이후 경계·인증/입력·민감 정보 비노출·조회 무변경을 검증합니다. 내용 변경 후 이전 학습 선언의 불허, 최신 검증 철회·보존된 차단·현재 FULL 누락·과거 NOOP·scope 이동·다른 Vault·동기화 중/실패·재활성화 뒤의 판정을 확인했습니다. 판정 SQL 직후 다른 import를 commit해도 응답이 서로 다른 FULL의 정보를 섞지 않는 것을 확인했습니다.
 
 실제 Vault/LLM·Windows 실사용 검증과 운영 앱 업데이트·운영 DB migration은 수행하지 않았습니다. 조회 결과는 현재 snapshot의 진단이며 실제 문항 생성/사용 시 재검사 연결은 4단계, USER_APPROVED의 앱 학습 승인은 6단계 범위입니다. 실행자 토큰·복원 준비 기능과 지식/토큰을 담은 전체 복원 검증도 후속 범위입니다.
+
+### import 전용 토큰 인증 검증
+
+2026-11-30 `0005_import_tokens`로 토큰 UUID·digest·생성/폐기 시각과 scope 권한을 추가했습니다. 로컬 발급/목록/폐기와 가져오기 POST의 Bearer 인증을 연결하고 기존 관리자 세션·Origin/CSRF를 유지했습니다. 32 random bytes의 비밀은 비공개 0600 파일에 한 번만 쓰며 stdout·오류·목록·DB에는 원문을 넣지 않습니다. scope 관리·이력·자격 조회는 Bearer를 거부하고 관리자 비밀번호 재설정은 토큰을 암묵적으로 폐기하지 않습니다.
+
+최종 코드의 `bash scripts/check-runtime.sh`는 종료 코드 **0**으로 완료했습니다. Ruff/형식 검사, 단위 **256개**, PostgreSQL 통합 **298개**와 HTTP·읽기 전용 export·DB 중단/복구·컨테이너 재생성 보존·전체 백업/격리 복원·실제 TTY 재설정·잘린 백업 rollback을 통과했습니다. 변경 없는 프론트엔드·잠금 입력의 빌드 단계는 캐시를 재사용했고 테스트 프로젝트·컨테이너·볼륨은 정리했습니다.
+
+새 토큰 테스트 **55개**는 APPLIED/NOOP·권한·잘못된 토큰·Cookie/Origin 혼용·관리/조회 접근 제한·파일 검사 중 연결 반환·폐기/반영의 양방향 잠금 순서·commit 직전 재검사를 확인합니다. 발급 파일의 권한·기존 파일/symlink 거부·오류 시 파일 보존·교체 파일 삭제 방지·DB 실패 rollback과 제약·CLI 비밀값 비노출·관리자 미설정/미준비 schema 거부·기존 지식/인증 migration 보존도 포함합니다. 초기 집중 검증 98개는 통과했으며 보강한 경쟁 테스트에서 잠금 대기를 관측하지 못한 실패가 한 차례 있었습니다. 관측을 기존 인증 테스트처럼 AUTOCOMMIT으로 분리한 뒤 실제 잠금 대기를 확인했고 경계 9개를 통과했습니다. 이후 inode 확인 직후 교체된 파일이 삭제되는 회귀를 수정 전 재현했습니다. 경로 자동 삭제를 제거하고 파일 보존·CLI 복구 안내와 관리자 세션/Bearer의 재설정 차이를 검증한 회귀 6개 및 최종 전체 검증을 통과했습니다.
+
+실제 운영 토큰 발급·운영 DB migration·운영 앱 배포와 실제 Vault/LLM·Windows 실사용 검증은 수행하지 않았습니다. 전체 백업/복원 검증은 기존 인증·가짜 업무 데이터 경로의 재검증입니다. 복원된 토큰 전체 폐기·지식 scope 차단·최신 FULL 강제와 지식/토큰 데이터가 있는 운영 복원 검증은 후속 작업이며 현재 복구 절차가 완료됐다고 표시하지 않습니다.

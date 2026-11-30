@@ -172,7 +172,7 @@ def test_authentication_and_bearer_rejection(knowledge_client, migrated_engine):
     assert_error(post(knowledge_client), 401, "AUTH_REQUIRED")
     assert_error(knowledge_client.get(PATH + "/" + identifier), 401, "AUTH_REQUIRED")
     knowledge_client.headers["Authorization"] = "Bearer private-import-token"
-    assert_error(post(knowledge_client), 403, "SCOPE_FORBIDDEN")
+    assert_error(post(knowledge_client), 403, "ORIGIN_REJECTED")
     assert_error(knowledge_client.get(PATH + "/" + identifier), 403, "SCOPE_FORBIDDEN")
     with Session(migrated_engine) as session:
         assert session.scalar(select(func.count()).select_from(KnowledgeScope)) == 0
