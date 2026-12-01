@@ -17,6 +17,7 @@
 - [아키텍처](docs/architecture.md): 앱의 책임 경계·실행 구조·데이터·인증·학습·LLM 비용 정책을 정의하는 공통 설계입니다.
 - [실행·인증 상세 설계](docs/design/runtime-and-auth.md): 2단계의 버전·설정·Compose·DB/migration·관리자 인증 계약과 실행 기반 검증 범위입니다.
 - [지식 가져오기 상세 설계](docs/design/knowledge-sync.md): scope 등록·manifest 형식·인증·반영·복원 계약과 가상 JSON 예시입니다. scope 관리·가져오기·출제 자격 조회·import 전용 토큰 인증과 로컬 복원 준비 기능을 제공합니다.
+- [퀴즈·학습 루프 상세 설계](docs/design/quiz-and-learning.md): 4단계의 세션·제출·채점·영속 작업·기본 학습 계산·replay와 구현 PR 순서의 검토 초안입니다. 확신도 활용·후보 보충 정책을 반영했으며 앱 코드는 아직 구현하지 않았습니다.
 - [실행·운영 문서](docs/operations.md): 최초 설정·기동·개발·테스트와 현재 검증 한계입니다.
 - [구현 계획](docs/implementation-plan.md): 앱 전용 1~7단계의 작업 범위·선행 조건·검증·완료 기준과 진행 상태입니다.
 - [개발 작업 흐름](docs/development-workflow.md): Issue·브랜치·스킬 기반 PR 작성·Codex 리뷰·CI·병합 절차입니다.

@@ -7,6 +7,7 @@
 - [개발 작업 흐름](docs/development-workflow.md): Issue·브랜치·커밋·PR·리뷰·병합 절차
 - [실행·인증 설계](docs/design/runtime-and-auth.md), [운영 문서](docs/operations.md): 실행 계약·설정·설치·검증 명령과 한계
 - [지식 가져오기 설계](docs/design/knowledge-sync.md): 3단계 scope·manifest·인증·반영·출제 게이트 계약 초안. 구현 전 검토 상태를 확인합니다.
+- [퀴즈·학습 루프 설계](docs/design/quiz-and-learning.md): 4단계 상태·데이터·API·영속 작업·계산/replay 초안입니다. 미구현·검토 대상 제안을 확정 정책과 구분합니다.
 
 ## 작업과 검증
 
