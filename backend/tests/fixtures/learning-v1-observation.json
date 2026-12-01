@@ -1,0 +1,50 @@
+{
+  "response_id": "00000000-0000-0000-0000-000000000001",
+  "receipt_seq": 1,
+  "unit": {
+    "vault_id": "vault:demo",
+    "concept_id": "concept:a",
+    "objective": "COMPARE"
+  },
+  "recipe": {
+    "prior_version": "recipe-prior-v1",
+    "format": "MCQ",
+    "objective": "COMPARE",
+    "reasoning_depth": 3,
+    "context_complexity": 3
+  },
+  "item_estimated_b": 0.8,
+  "score": 1,
+  "max_score": 1,
+  "confidence": 4,
+  "contribution_weight": 1.0,
+  "accepted_at": "2026-12-01T10:00:00Z",
+  "valid": true,
+  "parameters": {
+    "algorithm_version": "simple-learning-v1",
+    "prior_version": "recipe-prior-v1",
+    "theta_initial": 0.0,
+    "theta_min": -3.0,
+    "theta_max": 3.0,
+    "mastery_rate": 0.15,
+    "offset_initial": 0.0,
+    "offset_min": -1.0,
+    "offset_max": 1.0,
+    "recipe_rate": 0.05,
+    "interval_initial": 1,
+    "interval_min": 1,
+    "interval_max": 30,
+    "success_min": 2,
+    "success_multiplier": 2,
+    "partial_divisor": 2,
+    "failure_interval": 1,
+    "risk_window": 5,
+    "high_confidence_min": 3,
+    "rounding_digits": 12,
+    "objective_offsets": [-0.8, -0.3, 0.0, 0.4, 0.8],
+    "depth_offsets": [0.0, 0.2, 0.5, 0.8],
+    "context_offsets": [0.0, 0.15, 0.3, 0.45],
+    "format_offsets": [0.0, 0.2],
+    "role_gaps": [-0.4, 0.0, 0.3, 0.0]
+  }
+}
