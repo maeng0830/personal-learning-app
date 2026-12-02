@@ -8,8 +8,9 @@ from uuid import UUID, uuid4
 from pydantic import ValidationError
 from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session, SessionTransactionOrigin
+from sqlalchemy.orm import Session
 
+from personal_learning_app.db import require_transaction
 from personal_learning_app.knowledge import (
     MANIFEST_ID_PATTERN,
     ExportScope,
@@ -61,12 +62,6 @@ class ImportResult:
     changes: dict
 
 
-def _require_transaction(session: Session) -> None:
-    transaction = session.get_transaction()
-    if transaction is None or transaction.origin != SessionTransactionOrigin.BEGIN:
-        raise RuntimeError("Use an explicit Session.begin transaction")
-
-
 def _clock(session: Session) -> datetime:
     with session.no_autoflush:
         return session.scalar(select(func.clock_timestamp())).astimezone(UTC)
@@ -101,7 +96,7 @@ def _clear_lease(row: KnowledgeScope) -> None:
 def register_scope(
     session: Session, mapping: ExportScope, *, enabled: bool = True
 ) -> KnowledgeScope:
-    _require_transaction(session)
+    require_transaction(session)
     if type(enabled) is not bool:
         raise KnowledgeImportError("INVALID_INPUT")
     with session.begin_nested():
@@ -127,7 +122,7 @@ def update_scope(
     enabled: bool | None = None,
     relative_dir: str | None = None,
 ) -> KnowledgeScope:
-    _require_transaction(session)
+    require_transaction(session)
     row = _scope(session, scope_key)
     if type(expected_configuration_version) is not int or expected_configuration_version < 1:
         raise KnowledgeImportError("INVALID_INPUT")
@@ -160,7 +155,7 @@ def update_scope(
 
 
 def start_import(session: Session, manifest_id: str) -> ImportTicket:
-    _require_transaction(session)
+    require_transaction(session)
     if not isinstance(manifest_id, str) or not re.fullmatch(MANIFEST_ID_PATTERN, manifest_id):
         raise KnowledgeImportError("INVALID_INPUT")
     row = _scope(session, manifest_id.split("-", 1)[0])
@@ -193,7 +188,7 @@ def start_import(session: Session, manifest_id: str) -> ImportTicket:
 
 def fail_import(session: Session, ticket: ImportTicket, code: str) -> bool:
     """실패한 작업의 점유만 종료합니다. 오래된 요청은 현재 상태를 바꾸지 못합니다."""
-    _require_transaction(session)
+    require_transaction(session)
     row = _scope(session, ticket.scope.scope_key)
     if row.lease_token != ticket.token or row.configuration_version != ticket.configuration_version:
         return False
@@ -421,7 +416,7 @@ def finish_import(
     session: Session, ticket: ImportTicket, validated: ValidatedExport
 ) -> ImportResult:
     """SAVEPOINT로 부분 저장을 막습니다. 인증과 commit은 호출자의 바깥 트랜잭션에 둡니다."""
-    _require_transaction(session)
+    require_transaction(session)
     snapshot = validated.snapshot
     if (
         snapshot.manifest_id != ticket.manifest_id

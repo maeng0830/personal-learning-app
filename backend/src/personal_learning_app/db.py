@@ -4,11 +4,18 @@ from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session, SessionTransactionOrigin
 
 from personal_learning_app.settings import BACKEND_DIR, Settings
 
 logger = logging.getLogger(__name__)
 MIGRATION_LOCK_ID = 0x504C415F4D494752  # PLA_MIGR
+
+
+def require_transaction(session: Session) -> None:
+    transaction = session.get_transaction()
+    if transaction is None or transaction.origin != SessionTransactionOrigin.BEGIN:
+        raise RuntimeError("Use an explicit Session.begin transaction")
 
 
 class Database:

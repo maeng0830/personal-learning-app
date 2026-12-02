@@ -21,7 +21,9 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, SessionTransactionOrigin, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+
+from personal_learning_app.db import require_transaction
 
 MIN_PASSWORD_LENGTH = 11
 MAX_PASSWORD_LENGTH = 128
@@ -243,9 +245,7 @@ def require_admin_session(
     session: Session, token: str | None, *, exclusive: bool = False
 ) -> AdminSession:
     """호출자의 트랜잭션에서 관리자 → 세션 잠금을 유지하며 인증을 재검사합니다."""
-    transaction = session.get_transaction()
-    if transaction is None or transaction.origin != SessionTransactionOrigin.BEGIN:
-        raise RuntimeError("Use an explicit Session.begin transaction")
+    require_transaction(session)
     credential = session.scalar(
         select(AdminCredential)
         .where(AdminCredential.id == 1)

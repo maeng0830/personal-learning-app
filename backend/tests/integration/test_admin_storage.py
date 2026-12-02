@@ -17,7 +17,7 @@ from personal_learning_app.auth import (
     initialize_admin,
     reset_password,
 )
-from personal_learning_app.knowledge_models import Base
+from personal_learning_app.learning_models import Base
 
 pytestmark = pytest.mark.integration
 PASSWORD = "test-only-original-password"

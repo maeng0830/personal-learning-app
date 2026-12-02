@@ -3,7 +3,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.pool import NullPool
 
 from personal_learning_app.db import MIGRATION_LOCK_ID
-from personal_learning_app.knowledge_models import Base
+from personal_learning_app.learning_models import Base
 from personal_learning_app.settings import load_settings
 
 if context.is_offline_mode():

@@ -26,11 +26,11 @@ from personal_learning_app.knowledge_imports import (
     update_scope,
 )
 from personal_learning_app.knowledge_models import (
-    Base,
     KnowledgeImportToken,
     KnowledgeImportTokenScope,
     KnowledgeScope,
 )
+from personal_learning_app.learning_models import Base, GenerationRecipe, LearningUnit
 from personal_learning_app.recovery import prepare_restore
 
 pytestmark = pytest.mark.integration
@@ -104,6 +104,24 @@ def seed_restore_data(engine):
             [
                 KnowledgeImportTokenScope(token_id=active, scope_key="knowledge"),
                 KnowledgeImportTokenScope(token_id=revoked, scope_key="disabled"),
+            ]
+        )
+        session.add_all(
+            [
+                LearningUnit(
+                    id=UUID(int=4001),
+                    vault_id="vault:demo",
+                    concept_id="concept:demo:ready",
+                    objective="RECALL",
+                ),
+                GenerationRecipe(
+                    id=UUID(int=4002),
+                    prior_version="recipe-prior-v1",
+                    format="MCQ",
+                    objective="RECALL",
+                    reasoning_depth=1,
+                    context_complexity=1,
+                ),
             ]
         )
 

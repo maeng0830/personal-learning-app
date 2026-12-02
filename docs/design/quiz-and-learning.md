@@ -2,7 +2,7 @@
 
 이 문서는 검증된 지식을 **오늘의 문제 → 답변 저장 → 채점 → 숙련도·복습 일정 → 다음 출제**로 연결하는 4단계 설계 초안입니다. [아키텍처](../architecture.md)의 학습·인증·실행·비용 정책을 데이터, 상태 전이, API와 트랜잭션으로 구체화합니다. [지식 가져오기 설계](knowledge-sync.md)의 identity·불변 버전·출제 게이트를 재사용합니다.
 
-**기준일: 2026-12-02. 상태: 주요 정책 확정·순수 학습 계산과 LLM 계약·대역 구현입니다.** 아래 8.4의 계산 코드와 2.1의 요청·출력 검증 및 개발·테스트 대역을 구현했습니다. 세션·응답 DB 모델, 퀴즈 API·영속 작업·UI는 아직 미구현이며 아래 전체 흐름은 후속 구현을 포함합니다. 1~3단계에서 검증한 인증·지식 API와 구분합니다.
+**기준일: 2026-12-02. 상태: 주요 정책 확정·순수 학습 계산·LLM 계약/대역과 학습 identity 저장 구현입니다.** 아래 8.4의 계산 코드, 2.1의 요청·출력 검증 및 개발·테스트 대역, 3.3의 Learning Unit·Recipe 저장을 구현했습니다. 세션·응답 DB 모델, 퀴즈 API·영속 작업·UI는 아직 미구현이며 아래 전체 흐름은 후속 구현을 포함합니다. 1~3단계에서 검증한 인증·지식 API와 구분합니다.
 
 전체 흐름은 다음과 같습니다.
 
@@ -118,6 +118,25 @@ DB CHECK는 형식·목표 allowlist, 음수 횟수 거부, confidence 정수 1~
 각 슬롯에 제공한 Claim을 보수적인 필수 의존성으로 저장합니다. LLM이 답변에서 일부만 사용했다고 선언했다는 이유로 나머지 의존성을 지우지 않습니다. 출력의 근거 ID는 제공한 집합 안에 있어야 하고, 서버가 제공하지 않은 ID·외부 지식을 정답 근거로 보충하지 않습니다.
 
 브라우저의 질문 DTO는 질문·선택지 ID/본문·형식·목표·현재 사용 가능 여부만 반환합니다. 정답 ID·rubric·필수 답안·내부 프롬프트·실행 snapshot을 제외합니다. 제출 전에는 결과 API도 정답/해설을 반환하지 않습니다. 문항 조회와 결과 조회는 별도 응답 모델을 사용합니다.
+
+### 3.3 학습 identity 저장의 구현 계약
+
+4-C의 첫 변경은 [learning_models.py](../../backend/src/personal_learning_app/learning_models.py)의 `learning_units`·`generation_recipes`와 [learning_storage.py](../../backend/src/personal_learning_app/learning_storage.py)의 최소 등록·조회 함수입니다. 출제 후보가 결정됐을 때 같은 단위·유형을 계속 참조할 수 있게 ID를 보존하는 기반입니다. 숙련도·복습 일정·보정값·응답·작업은 아직 저장하지 않습니다.
+
+후속 생성 서비스의 흐름은 **현재 지식/출제 게이트 확인 → 후보와 Recipe 선정 → 명시적 트랜잭션에서 identity 확보·세션/작업 등록 → commit**입니다. 이번 함수는 이 중 identity 확보만 구현합니다. 인증·현재 게이트·학습 상태의 최신성·날짜·복원 보류와 잠금 순서는 후속 서비스가 검사해야 합니다. 기존 import·GET·앱 기동에는 등록 함수를 연결하지 않으며, 행이 있다는 사실을 학습 승인·성공·출제 허가로 취급하지 않습니다.
+
+| 항목 | 구현한 계약 |
+|---|---|
+| 학습 단위 | UUID와 `(vault_id, concept_id, objective)` UNIQUE입니다. `(vault_id, concept_id)`는 기존 `knowledge_concepts` identity를 참조하며 현재 scope/import를 FK에 넣지 않습니다. 유효한 목표 다섯 종류만 허용합니다. |
+| Recipe | UUID와 `(prior_version, format, objective, reasoning_depth, context_complexity)` UNIQUE입니다. 같은 구성은 Vault/개념과 무관하게 같은 Recipe를 공유합니다. 현재 지원하는 `recipe-prior-v1`, MCQ/SUBJECTIVE, 목표 allowlist와 깊이/복잡도 1~4를 DB CHECK로 제한합니다. 새로운 prior는 계산 계약과 migration을 함께 확장해야 합니다. |
+| 생성 시각 | DB가 `created_at TIMESTAMPTZ`를 부여합니다. 반복 등록으로 ID·원래 생성 시각을 갱신하지 않습니다. |
+| 등록 | `ensure_learning_unit(session, LearningUnitKey)`와 `ensure_generation_recipe(session, RecipeKey)`가 기존 불변 입력을 재사용합니다. 호출자의 명시적 `Session.begin()` 안에서 자연키 UNIQUE 충돌만 `INSERT ... ON CONFLICT DO NOTHING`으로 수렴시키고 기존 행을 조회합니다. 다른 PK/FK/CHECK 오류는 숨기지 않습니다. |
+| 조회 | `get_learning_unit`·`get_generation_recipe`는 해당 키의 ORM 행 또는 None을 반환합니다. 미등록 단위·Recipe를 자동 생성하지 않고, 호출자 Session의 대기 중 변경도 autoflush하지 않습니다. |
+| 트랜잭션 | 내부 commit·rollback·별도 Session은 없습니다. 등록도 autoflush하지 않으며 참조할 지식 identity는 먼저 DB에 반영돼 있어야 합니다. 상위 작업이 실패하면 identity 생성도 같은 트랜잭션에서 rollback합니다. 기존 인증·import와 동일한 명시적 트랜잭션 검사를 `db.require_transaction`으로 공유합니다. |
+| 동시 등록 | 기본 READ COMMITTED에서 같은 키의 경쟁은 같은 행으로 수렴합니다. 첫 삽입이 rollback하면 대기하던 삽입이 새 행을 생성할 수 있습니다. 더 높은 격리 수준의 직렬화/가시성 오류는 호출자가 전체 트랜잭션을 다시 실행해야 하며 함수가 자동 재시도하지 않습니다. |
+| 이력 보존 | 등록 함수는 기존 identity를 UPDATE/DELETE하지 않습니다. 개념 제목 변경·FULL 재게시·비활성화·scope 이동에도 기존 ID를 유지합니다. 관련 개념의 물리 삭제는 FK가 막으며 CASCADE 삭제를 사용하지 않습니다. ORM 행을 받은 내부 호출자도 identity 필드를 수정하지 않습니다. |
+
+`0006_learning_identities` migration은 빈 테이블만 추가하고 학습 identity나 학습 상태를 seed하지 않습니다. 전체 ORM metadata는 기존 Base를 공유하는 `learning_models.Base`를 통해 등록하며 migration·전체 스키마/보존 검증에서 같은 테이블 집합을 사용합니다. 기존 DB의 새 코드 배포는 [운영 절차](../operations.md)에 따라 백업 뒤 명시적으로 migration합니다. 전체 백업/격리 복원 검증에는 가짜 단위·Recipe를 넣어 컨테이너 재생성·복원 시 앱 소유 ID가 유지되는지 확인합니다. import 변경 뒤 identity 보존은 별도 통합 사례로 확인합니다.
 
 ## 4. 날짜·생성·풀이 상태
 
@@ -501,14 +520,15 @@ API의 commit 직전에는 인증·현재 날짜·문항 상태를 다시 검사
 
 ## 12. 구현 PR 순서와 검증
 
-각 PR은 문서·코드·의미 있는 검증을 함께 포함합니다. 아래는 검토 크기에 따라 나눈 작업 단위입니다. 4-B-1의 순수 계산과 4-B-2의 LLM 계약·대역을 구현했으며 이 완료를 학습 루프 전체 완료로 취급하지 않습니다.
+각 PR은 문서·코드·의미 있는 검증을 함께 포함합니다. 아래는 검토 크기에 따라 나눈 작업 단위입니다. 4-B의 순수 계산·LLM 계약/대역과 4-C-1의 학습 identity 저장을 구현했으며 이 완료를 학습 루프 전체 완료로 취급하지 않습니다.
 
 | 순서 | 목적·산출물 | 핵심 검증 |
 |---|---|---|
 | 4-A | 본 설계·검토할 수치/상태 확정 | 공통 정책·기존 코드·상태 표·사례 대조, 문서 링크 |
 | 4-B-1 | 순수 계산 모델·versioned 파라미터·불변 입력 구현 | 점수/확신도/유효성 경계, 접수 순서·제외 재계산과 결정적 골든 사례 |
 | 4-B-2 | LLM 요청/응답 검증 계약과 개발·테스트 대역 조립 구현 | 부분 출력 보존·rubric/불확실 채점·크기/형식 경계·실패/지연 대역과 운영 주입 거부 |
-| 4-C | 세션·슬롯·문항·응답·작업/이벤트 모델과 최소 내부 함수 | migration/FK/UNIQUE/CHECK·원본 보존·트랜잭션 rollback·접수 순번 경쟁 |
+| 4-C-1 | Learning Unit·Recipe identity DB 모델·최소 등록/조회 구현 | migration/FK/UNIQUE/CHECK·동시 등록·rollback·import 변경/백업 복원 후 ID 보존 |
+| 4-C 후속 | 세션·슬롯·문항·응답·작업/이벤트 모델과 최소 내부 함수 | 원본 보존·트랜잭션 rollback·접수 순번 경쟁 |
 | 4-D | 영속 실행기·생성 서비스와 Today GET/POST | 세션/job 유일성·job 없음 복구·두 탭·조회 무변경·lease 회수·부분/0문항·대역 생성과 공개 |
 | 4-E | 제출·MCQ/주관식 처리·replay 게시와 import 의존성 연결 | 멱등 제출·원본 우선 저장·미채점·지연 순서·무효화·source version 경쟁·늦은 결과 거부 |
 | 4-F | 퀴즈·결과·이력·학습 현황 UI | 실제 Chromium 풀이/새로고침·정답 비노출·실제 진입만 POST·오류/접근성·두 탭 |

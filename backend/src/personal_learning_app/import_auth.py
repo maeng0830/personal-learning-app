@@ -10,9 +10,10 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session, SessionTransactionOrigin
+from sqlalchemy.orm import Session
 
 from personal_learning_app.auth import AdminCredential, AuthError
+from personal_learning_app.db import require_transaction
 from personal_learning_app.knowledge_models import (
     KnowledgeImportToken,
     KnowledgeImportTokenScope,
@@ -124,9 +125,7 @@ def list_import_tokens(engine: Engine) -> list[dict]:
 
 
 def require_import_token(session: Session, token: str, scope_key: str) -> None:
-    transaction = session.get_transaction()
-    if transaction is None or transaction.origin != SessionTransactionOrigin.BEGIN:
-        raise RuntimeError("Use an explicit Session.begin transaction")
+    require_transaction(session)
     if re.fullmatch(r"pla_import_[A-Za-z0-9_-]{43}", token) is None:
         raise AuthError(401, "AUTH_REQUIRED", "유효한 import 토큰이 필요합니다.")
     admin = session.scalar(select(AdminCredential.id).with_for_update(read=True))

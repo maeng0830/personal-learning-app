@@ -26,7 +26,6 @@ from personal_learning_app.knowledge_imports import (
     update_scope,
 )
 from personal_learning_app.knowledge_models import (
-    Base,
     KnowledgeBlock,
     KnowledgeClaim,
     KnowledgeClaimSource,
@@ -37,6 +36,7 @@ from personal_learning_app.knowledge_models import (
     KnowledgeSourceSnapshot,
     KnowledgeVerification,
 )
+from personal_learning_app.learning_models import Base
 
 pytestmark = pytest.mark.integration
 DEFAULT_SCOPE = ExportScope(
