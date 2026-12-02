@@ -19,6 +19,8 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
+from personal_learning_app.json_input import JsonInputError, decode_json_object
+
 MAX_MANIFEST_BYTES = 8 * 1024 * 1024
 MAX_METADATA_BYTES = 8 * 1024
 MAX_OBJECTS = 10_000
@@ -290,45 +292,12 @@ def check_manifest_id(manifest_id: str, scope: ExportScope) -> None:
         raise ExportValidationError("INVALID_INPUT")
 
 
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON key")
-        result[key] = value
-    return result
-
-
-def _reject_number(value: str):
-    raise ValueError("Non-integer JSON number")
-
-
 def _decode_json(raw: bytes, limit: int, version_field: str) -> dict:
-    if len(raw) > limit:
-        raise ExportValidationError("INPUT_TOO_LARGE")
     try:
-        document = json.loads(
-            raw.decode("utf-8"),
-            object_pairs_hook=_unique_object,
-            parse_constant=_reject_number,
-            parse_float=_reject_number,
-        )
-        if not isinstance(document, dict):
-            raise ValueError("JSON object required")
-        pending = [document]
-        while pending:
-            value = pending.pop()
-            if isinstance(value, str):
-                if "\x00" in value:
-                    raise ValueError("NUL is forbidden")
-                value.encode("utf-8")
-            elif isinstance(value, dict):
-                pending.extend(value.keys())
-                pending.extend(value.values())
-            elif isinstance(value, list):
-                pending.extend(value)
-    except ValueError, RecursionError:
-        raise ExportValidationError("EXPORT_INVALID") from None
+        document = decode_json_object(raw, limit)
+    except JsonInputError as error:
+        code = "INPUT_TOO_LARGE" if error.code == "INPUT_TOO_LARGE" else "EXPORT_INVALID"
+        raise ExportValidationError(code) from None
     version = document.get(version_field)
     if type(version) is int and version != 1:
         raise ExportValidationError("UNSUPPORTED_SCHEMA")

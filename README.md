@@ -6,7 +6,7 @@
 
 전체 개인 지식 파이프라인인 **LLM Wiki Adaptive Learning System** 중 학습 앱을 담당합니다. 노트·Wiki를 관리하는 Vault 및 공개 블로그를 제공하는 Hugo 프로젝트와는 책임을 분리합니다.
 
-> **현재 상태: 실행 기반·관리자 인증·지식 가져오기·복원 준비 구현.** 1~3단계의 앱 구현과 fixture 기반 검증을 완료했습니다. FastAPI·React·PostgreSQL·Compose와 관리자 인증, 지식 가져오기·출제 게이트·import 전용 토큰과 전체 DB 백업·격리 복원을 제공합니다. 4단계의 순수 학습 계산 모델을 추가했으며 퀴즈 API·UI·LLM 대역·실제 Vault 연동은 후속 구현 범위입니다. 실행·개발·검증 방법은 [운영 문서](docs/operations.md)를 참고합니다.
+> **현재 상태: 실행 기반·관리자 인증·지식 가져오기·복원 준비 구현.** 1~3단계의 앱 구현과 fixture 기반 검증을 완료했습니다. FastAPI·React·PostgreSQL·Compose와 관리자 인증, 지식 가져오기·출제 게이트·import 전용 토큰과 전체 DB 백업·격리 복원을 제공합니다. 4단계의 순수 학습 계산 모델과 LLM 요청·출력 검증 계약, 명시적으로 주입하는 개발·테스트 대역을 추가했습니다. 퀴즈 DB·API·UI·영속 작업 연결과 실제 Vault·LLM 연동은 후속 구현 범위입니다. 실행·개발·검증 방법은 [운영 문서](docs/operations.md)를 참고합니다.
 
 연동할 Obsidian Vault와 LLM Wiki도 아직 구축되지 않았습니다. 앱은 먼저 계약에 맞춘 예제 export와 정정 요청·결과 데이터로 개발·검증합니다. 실제 Vault의 경로와 내보내기 형식은 Vault 구축 시 확인하며, 그 전까지 실제 Vault 연동은 검증되지 않은 상태로 구분합니다.
 
@@ -17,7 +17,7 @@
 - [아키텍처](docs/architecture.md): 앱의 책임 경계·실행 구조·데이터·인증·학습·LLM 비용 정책을 정의하는 공통 설계입니다.
 - [실행·인증 상세 설계](docs/design/runtime-and-auth.md): 2단계의 버전·설정·Compose·DB/migration·관리자 인증 계약과 실행 기반 검증 범위입니다.
 - [지식 가져오기 상세 설계](docs/design/knowledge-sync.md): scope 등록·manifest 형식·인증·반영·복원 계약과 가상 JSON 예시입니다. scope 관리·가져오기·출제 자격 조회·import 전용 토큰 인증과 로컬 복원 준비 기능을 제공합니다.
-- [퀴즈·학습 루프 상세 설계](docs/design/quiz-and-learning.md): 4단계의 세션·제출·채점·영속 작업·기본 학습 계산·replay와 구현 PR 순서의 검토 초안입니다. 주요 정책을 확정하고 순수 학습 계산 모델을 구현했으며 DB·API·UI·LLM 대역 연결은 아직 구현하지 않았습니다.
+- [퀴즈·학습 루프 상세 설계](docs/design/quiz-and-learning.md): 4단계의 세션·제출·채점·영속 작업·기본 학습 계산·replay와 구현 PR 순서의 검토 초안입니다. 순수 계산과 LLM 계약·대역을 구현했으며 DB·API·UI·영속 작업 연결은 아직 구현하지 않았습니다.
 - [실행·운영 문서](docs/operations.md): 최초 설정·기동·개발·테스트와 현재 검증 한계입니다.
 - [구현 계획](docs/implementation-plan.md): 앱 전용 1~7단계의 작업 범위·선행 조건·검증·완료 기준과 진행 상태입니다.
 - [개발 작업 흐름](docs/development-workflow.md): Issue·브랜치·스킬 기반 PR 작성·Codex 리뷰·CI·병합 절차입니다.

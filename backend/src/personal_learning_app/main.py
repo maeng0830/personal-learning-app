@@ -17,16 +17,27 @@ from personal_learning_app.api.knowledge import router as knowledge_router
 from personal_learning_app.auth import AuthError
 from personal_learning_app.db import Database
 from personal_learning_app.knowledge_imports import KnowledgeImportError
+from personal_learning_app.learning_llm import LearningLlmClient
 from personal_learning_app.logging import configure_logging
 from personal_learning_app.settings import BACKEND_DIR, Settings, load_settings
 
 logger = logging.getLogger(__name__)
 
 
-def create_app(settings: Settings | None = None, frontend_dist: Path | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    frontend_dist: Path | None = None,
+    *,
+    learning_llm: LearningLlmClient | None = None,
+) -> FastAPI:
     if os.geteuid() == 0:
         raise RuntimeError("Run the application as a non-root user")
     settings = settings if settings is not None else load_settings()
+    if learning_llm is not None:
+        if settings.app_env not in {"development", "test"}:
+            raise RuntimeError("Learning LLM injection is restricted to development and test")
+        if not isinstance(learning_llm, LearningLlmClient):
+            raise TypeError("LearningLlmClient implementation required")
     frontend_dist = frontend_dist or BACKEND_DIR.parent / "frontend" / "dist"
     if not (frontend_dist / "index.html").is_file():
         raise RuntimeError("Frontend build is missing")
@@ -51,6 +62,7 @@ def create_app(settings: Settings | None = None, frontend_dist: Path | None = No
     )
     app.state.database = database
     app.state.settings = settings
+    app.state.learning_llm = learning_llm
 
     @app.exception_handler(AuthError)
     def auth_error(request: Request, error: AuthError) -> JSONResponse:
