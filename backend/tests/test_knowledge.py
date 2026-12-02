@@ -184,6 +184,7 @@ def test_unknown_fields_rejected_without_exposing_content(location):
         b'{"schema_version":1,"nested":NaN}',
         b'{"schema_version":1,"nested":Infinity}',
         b'{"schema_version":1,"nested":1e999}',
+        b'{"schema_version":2,"nested":1.5}',
         b'{"schema_version":1,"nested":"\\ud800"}',
         b'{"schema_version":1,"nested":"\\u0000"}',
         b'{"schema_version":1,"\\udfff":0}',
