@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import inspect, text
 
 from personal_learning_app.db import MIGRATION_LOCK_ID
-from personal_learning_app.knowledge_models import Base
+from personal_learning_app.learning_models import Base
 from personal_learning_app.main import create_app
 
 pytestmark = pytest.mark.integration

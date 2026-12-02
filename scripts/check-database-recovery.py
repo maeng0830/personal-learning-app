@@ -47,11 +47,14 @@ database.engine.dispose()
 """
 
 VERIFY = """
+from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from personal_learning_app.auth import AuthError, PASSWORD_HASH, session_status
 from personal_learning_app.import_auth import require_import_token
 from personal_learning_app.knowledge_eligibility import claim_eligibility
+from personal_learning_app.learning import LearningUnitKey, RecipeKey
+from personal_learning_app.learning_storage import get_learning_unit, get_generation_recipe
 from personal_learning_app.settings import Settings
 from personal_learning_app.db import Database
 settings = Settings()
@@ -72,6 +75,15 @@ with database.engine.connect() as connection:
     assert PASSWORD_HASH.verify("recovery-test-original-password", credential.password_hash)
 assert session_status(database.engine, TOKEN) == EXPECTED_SESSION
 with Session(database.engine) as session, session.begin():
+    unit = get_learning_unit(session, LearningUnitKey(vault_id="vault:demo",
+        concept_id="concept:demo:ready", objective="RECALL"))
+    recipe = get_generation_recipe(session, RecipeKey(prior_version="recipe-prior-v1",
+        format="MCQ", objective="RECALL", reasoning_depth=1, context_complexity=1))
+    assert unit.id == UUID(int=4001) and recipe.id == UUID(int=4002)
+    assert unit.created_at.utcoffset().total_seconds() == 0
+    assert recipe.created_at.utcoffset().total_seconds() == 0
+    assert session.execute(text("SELECT count(*) FROM learning_units")).scalar_one() == 1
+    assert session.execute(text("SELECT count(*) FROM generation_recipes")).scalar_one() == 1
     try:
         require_import_token(session, "pla_import_" + "R" * 43, "knowledge")
     except AuthError as error:
