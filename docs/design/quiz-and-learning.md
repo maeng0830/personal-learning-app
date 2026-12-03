@@ -2,7 +2,7 @@
 
 이 문서는 검증된 지식을 **오늘의 문제 → 답변 저장 → 채점 → 숙련도·복습 일정 → 다음 출제**로 연결하는 4단계 설계 초안입니다. [아키텍처](../architecture.md)의 학습·인증·실행·비용 정책을 데이터, 상태 전이, API와 트랜잭션으로 구체화합니다. [지식 가져오기 설계](knowledge-sync.md)의 identity·불변 버전·출제 게이트를 재사용합니다.
 
-**기준일: 2026-12-02. 상태: 주요 정책 확정·순수 학습 계산·LLM 계약/대역과 학습 identity 저장 구현입니다.** 아래 8.4의 계산 코드, 2.1의 요청·출력 검증 및 개발·테스트 대역, 3.3의 Learning Unit·Recipe 저장을 구현했습니다. 세션·응답 DB 모델, 퀴즈 API·영속 작업·UI는 아직 미구현이며 아래 전체 흐름은 후속 구현을 포함합니다. 1~3단계에서 검증한 인증·지식 API와 구분합니다.
+**기준일: 2026-12-03. 상태: 주요 정책 확정·순수 학습 계산·LLM 계약/대역과 학습 identity·세션/생성 작업 저장 구현입니다.** 아래 8.4의 계산 코드, 2.1의 요청·출력 검증 및 개발·테스트 대역, 3.3의 Learning Unit·Recipe 저장, 3.4의 날짜별 세션·생성 작업 등록/조회와 복원 보류를 구현했습니다. 슬롯·문항·응답 DB, 퀴즈 API·작업 실행기·UI는 아직 미구현이며 아래 전체 흐름은 후속 구현을 포함합니다. 1~3단계에서 검증한 인증·지식 API와 구분합니다.
 
 전체 흐름은 다음과 같습니다.
 
@@ -121,7 +121,7 @@ DB CHECK는 형식·목표 allowlist, 음수 횟수 거부, confidence 정수 1~
 
 ### 3.3 학습 identity 저장의 구현 계약
 
-4-C의 첫 변경은 [learning_models.py](../../backend/src/personal_learning_app/learning_models.py)의 `learning_units`·`generation_recipes`와 [learning_storage.py](../../backend/src/personal_learning_app/learning_storage.py)의 최소 등록·조회 함수입니다. 출제 후보가 결정됐을 때 같은 단위·유형을 계속 참조할 수 있게 ID를 보존하는 기반입니다. 숙련도·복습 일정·보정값·응답·작업은 아직 저장하지 않습니다.
+4-C의 첫 변경은 [learning_models.py](../../backend/src/personal_learning_app/learning_models.py)의 `learning_units`·`generation_recipes`와 [learning_storage.py](../../backend/src/personal_learning_app/learning_storage.py)의 최소 등록·조회 함수입니다. 출제 후보가 결정됐을 때 같은 단위·유형을 계속 참조할 수 있게 ID를 보존하는 기반입니다. 숙련도·복습 일정·보정값·응답은 아직 저장하지 않습니다. 생성 작업 저장은 3.4에서 별도로 다룹니다.
 
 후속 생성 서비스의 흐름은 **현재 지식/출제 게이트 확인 → 후보와 Recipe 선정 → 명시적 트랜잭션에서 identity 확보·세션/작업 등록 → commit**입니다. 이번 함수는 이 중 identity 확보만 구현합니다. 인증·현재 게이트·학습 상태의 최신성·날짜·복원 보류와 잠금 순서는 후속 서비스가 검사해야 합니다. 기존 import·GET·앱 기동에는 등록 함수를 연결하지 않으며, 행이 있다는 사실을 학습 승인·성공·출제 허가로 취급하지 않습니다.
 
@@ -137,6 +137,28 @@ DB CHECK는 형식·목표 allowlist, 음수 횟수 거부, confidence 정수 1~
 | 이력 보존 | 등록 함수는 기존 identity를 UPDATE/DELETE하지 않습니다. 개념 제목 변경·FULL 재게시·비활성화·scope 이동에도 기존 ID를 유지합니다. 관련 개념의 물리 삭제는 FK가 막으며 CASCADE 삭제를 사용하지 않습니다. ORM 행을 받은 내부 호출자도 identity 필드를 수정하지 않습니다. |
 
 `0006_learning_identities` migration은 빈 테이블만 추가하고 학습 identity나 학습 상태를 seed하지 않습니다. 전체 ORM metadata는 기존 Base를 공유하는 `learning_models.Base`를 통해 등록하며 migration·전체 스키마/보존 검증에서 같은 테이블 집합을 사용합니다. 기존 DB의 새 코드 배포는 [운영 절차](../operations.md)에 따라 백업 뒤 명시적으로 migration합니다. 전체 백업/격리 복원 검증에는 가짜 단위·Recipe를 넣어 컨테이너 재생성·복원 시 앱 소유 ID가 유지되는지 확인합니다. import 변경 뒤 identity 보존은 별도 통합 사례로 확인합니다.
+
+### 3.4 날짜별 세션·생성 작업 저장의 구현 계약
+
+4-C-2는 후속 출제 서비스가 **선정 입력을 고정해 세션/작업을 원자적으로 등록하고, 재요청에서는 같은 작업을 조회**할 수 있게 합니다. [quiz.py](../../backend/src/personal_learning_app/quiz.py)의 `GenerationPlan`, [quiz_storage.py](../../backend/src/personal_learning_app/quiz_storage.py)의 최소 내부 함수와 `0007_quiz_generation` migration을 추가했습니다. 이 저장 함수 자체는 출제 허가나 실행기가 아닙니다. 현재 HTTP 경로·lifespan·import에서는 호출하지 않습니다.
+
+| 저장 대상 | 현재 구현한 제약 |
+|---|---|
+| `learning_control` | `id=1` 단일 행, nullable UUID `recovery_epoch`, `recovery_required`, `projection_rebuild_required`를 저장합니다. 복구 보류이면 epoch와 재계산 필요 표시가 필수입니다. 등록과 복원 준비는 이 행을 먼저 잠가 직렬화합니다. 접수 순번·source version은 사용하는 후속 기능에서 추가합니다. |
+| `daily_sessions` | 날짜 UNIQUE, 다음 서울 자정과 정확히 일치하는 `deadline_at`, 음수 계획 수 거부, 두 상태 allowlist, 공개/종료 필드 조합을 CHECK로 제한합니다. 생성 등록은 `PLANNED/QUEUED`만 만들고 공개·종료를 수행하지 않습니다. |
+| `quiz_generation_jobs` | 세션 FK와 세션당 작업 UNIQUE, 상태 allowlist, RUNNING일 때만 token/lease 동시 필수, 복구 보류의 epoch/이전 상태 필수, 승인 시 epoch 필수, JSON 객체와 숫자 schema version 1을 CHECK로 제한합니다. CASCADE 삭제는 없습니다. |
+
+`GenerationPlan`은 strict·불변 입력입니다. 현재는 `schema_version=1`, 명시적 `execution_backend=SCRIPTED`, UTC로 정규화한 선정 시각, 프롬프트 version, 전체 학습 파라미터와 슬롯 입력을 저장합니다. 슬롯별 단위/Recipe 자연키·계산 난도·import ID·Claim/검증/근거 전체 snapshot을 보존합니다. 슬롯 번호와 단위 중복, prior version 불일치, 알 수 없는 필드/버전/대역을 거부하며 UTF-8 JSON 최대 1 MiB로 제한합니다. LLM 요청의 회당 최대 4슬롯 제한을 하루 계획의 문항 수 상한으로 사용하지 않습니다. 운영 제공자·가격/통신 설정, 선정 역할·학습 상태 version 등 선정 감사 정보는 실제 선정/실행 서비스와 함께 확장해야 합니다. 현재 snapshot을 운영용 출제 입력의 완성으로 취급하지 않습니다.
+
+내부 호출 계약은 다음과 같습니다.
+
+- `get_daily_generation(session, day)`와 `get_today_generation(session)`은 세션/작업을 한 SELECT로 읽으며 없으면 둘 다 `None`입니다. 후자는 DB 시각의 서울 날짜를 사용합니다. 조회는 autoflush·초기화·작업 등록·복구 해제를 하지 않습니다. 기존 ORM 행은 최신 DB 값으로 갱신하되, 같은 Session의 전역 복구/세션/생성 작업에 미저장 변경이 있으면 `PENDING_QUIZ_CHANGES`로 거부해 변경 유실을 막습니다. 등록·복원 준비의 잠금 조회에도 같은 검사를 적용하며 호출자가 명시적으로 `flush()`한 뒤 진행해야 합니다. 아직 추가만 한 새 행이나 다른 모델의 변경을 자동 flush하지 않습니다. 반환하는 ORM 행에는 비공개 snapshot이 있으므로 향후 브라우저 DTO로 직접 직렬화하지 않습니다.
+- `register_today_generation(session, plan)`은 호출자의 명시적 루트 `Session.begin()`이 필요하며 내부 commit을 하지 않습니다. 전역 행을 잠근 뒤 DB 시각으로 날짜를 계산하고 복구 보류/재계산 필요 상태를 거부합니다. 날짜를 클라이언트에서 받지 않습니다.
+- 당일 작업이 이미 있으면 입력·ID·상태·다음 실행 시각을 그대로 반환합니다. 다른 계획이나 `plan=None`으로도 작업을 교체하거나 재시도 시각을 앞당기지 않습니다. 세션만 있는 경우에는 미공개 `PLANNED/PENDING`에만 최초 작업을 붙입니다. 종료·공개 세션을 다시 열지 않습니다.
+- 새 작업에는 명시적 계획이 필요하며 선정 시각은 미래가 아니고 DB 기준 당일이어야 합니다. 세션/작업 생성과 계획 수 갱신은 같은 트랜잭션입니다. 마지막 DB 날짜 재검사에서 자정을 넘으면 `DATE_CHANGED`로 실패합니다. 이 오류를 포함한 **모든 실패는 호출자가 전체 rollback**해야 합니다. 날짜 정리·실제 점유/재시도·종료·공개 함수는 후속 구현입니다.
+- 이 계층은 내부 입력의 구조와 저장 정합성만 담당합니다. 후속 API/서비스는 인증·Origin/CSRF와 전역→세션 잠금 순서를 지키며, 앞선 Vault/scope 잠금 아래 현재 지식 게이트·설정·선정 상태를 재검사해야 합니다. commit 직전 인증/날짜 검사도 호출자가 연결합니다. 현재 코드로 미검증 입력의 실행을 허가하지 않습니다.
+
+migration은 세션/작업을 seed하지 않고 기술용 전역 행 하나만 `false/false/NULL epoch`로 만듭니다. 개인 지식·학습 이력·LLM 설정은 넣지 않습니다. 기존 인증·지식·단위/Recipe 데이터는 보존하며 앱 기동 시 migration을 자동 실행하지 않습니다. 복원 준비는 9.3의 계약 중 **전역 보류·미완료 생성 작업 보류·token/lease 무효화**까지 연결했습니다. 새 FULL이나 재시작은 이를 해제하지 않으며 재개 명령은 아직 없습니다.
 
 ## 4. 날짜·생성·풀이 상태
 
@@ -429,7 +451,7 @@ DB의 이벤트 적재·지식 head/source version 검사·게시·lease/fencing
 
 ### 9.3 복원과 재현 불가
 
-기존 로컬 `personal_learning_app.recovery` CLI를 복원 준비·계획 조회·명시적 작업 재개로 확장합니다. **아래 resume-jobs와 학습 작업 보류는 4단계의 미구현 설계 계약**입니다. 현재 실행 가능한 prepare-restore는 3단계의 토큰 폐기·scope 차단까지만 제공합니다. 이 문서를 현재 운영 복구 명령이 추가된 것으로 읽지 않습니다.
+기존 로컬 `personal_learning_app.recovery` CLI를 확장합니다. 현재 `prepare-restore`는 토큰 폐기·scope 차단에 더해 전역 복구 보류와 미완료 생성 작업의 보류를 제공합니다. 생성 작업의 입력·원래 상태·다음 실행 시각을 보존하고 token/lease·이전 재개 승인을 해제하며, 반복 실행은 같은 epoch를 유지합니다. **아래 `resume-jobs`와 채점/replay 작업·실행기의 복구 연결은 미구현 설계 계약**입니다. 현재 사용할 수 있는 재개 명령으로 읽지 않습니다.
 
 #### 9.3.1 복원 준비와 실행 차단
 
@@ -520,7 +542,7 @@ API의 commit 직전에는 인증·현재 날짜·문항 상태를 다시 검사
 
 ## 12. 구현 PR 순서와 검증
 
-각 PR은 문서·코드·의미 있는 검증을 함께 포함합니다. 아래는 검토 크기에 따라 나눈 작업 단위입니다. 4-B의 순수 계산·LLM 계약/대역과 4-C-1의 학습 identity 저장을 구현했으며 이 완료를 학습 루프 전체 완료로 취급하지 않습니다.
+각 PR은 문서·코드·의미 있는 검증을 함께 포함합니다. 아래는 검토 크기에 따라 나눈 작업 단위입니다. 4-B의 순수 계산·LLM 계약/대역, 4-C-1의 학습 identity 저장과 4-C-2의 세션/생성 작업 저장을 구현했으며 이 완료를 학습 루프 전체 완료로 취급하지 않습니다.
 
 | 순서 | 목적·산출물 | 핵심 검증 |
 |---|---|---|
@@ -528,7 +550,8 @@ API의 commit 직전에는 인증·현재 날짜·문항 상태를 다시 검사
 | 4-B-1 | 순수 계산 모델·versioned 파라미터·불변 입력 구현 | 점수/확신도/유효성 경계, 접수 순서·제외 재계산과 결정적 골든 사례 |
 | 4-B-2 | LLM 요청/응답 검증 계약과 개발·테스트 대역 조립 구현 | 부분 출력 보존·rubric/불확실 채점·크기/형식 경계·실패/지연 대역과 운영 주입 거부 |
 | 4-C-1 | Learning Unit·Recipe identity DB 모델·최소 등록/조회 구현 | migration/FK/UNIQUE/CHECK·동시 등록·rollback·import 변경/백업 복원 후 ID 보존 |
-| 4-C 후속 | 세션·슬롯·문항·응답·작업/이벤트 모델과 최소 내부 함수 | 원본 보존·트랜잭션 rollback·접수 순번 경쟁 |
+| 4-C-2 | 날짜별 세션·생성 작업·최소 전역 복구 상태 DB와 등록/조회 구현 | snapshot 보존·날짜 유일성·동시 등록/rollback·복원 보류와 FULL 우회 차단 |
+| 4-C 후속 | 슬롯·문항·의존 Claim·응답·채점/이벤트 모델과 최소 내부 함수 | 원본 보존·트랜잭션 rollback·접수 순번 경쟁 |
 | 4-D | 영속 실행기·생성 서비스와 Today GET/POST | 세션/job 유일성·job 없음 복구·두 탭·조회 무변경·lease 회수·부분/0문항·대역 생성과 공개 |
 | 4-E | 제출·MCQ/주관식 처리·replay 게시와 import 의존성 연결 | 멱등 제출·원본 우선 저장·미채점·지연 순서·무효화·source version 경쟁·늦은 결과 거부 |
 | 4-F | 퀴즈·결과·이력·학습 현황 UI | 실제 Chromium 풀이/새로고침·정답 비노출·실제 진입만 POST·오류/접근성·두 탭 |

@@ -1,6 +1,7 @@
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from hashlib import sha256
 from threading import Event
 from time import monotonic, sleep
@@ -8,7 +9,8 @@ from uuid import UUID, uuid4
 
 import pytest
 from knowledge_helpers import SCOPE, assert_error, document, encoded_export, publish
-from sqlalchemy import event, select, text
+from quiz_helpers import generation_plan
+from sqlalchemy import event, func, select, text
 from sqlalchemy.orm import Session
 from test_admin_cli import run_terminal
 
@@ -30,7 +32,20 @@ from personal_learning_app.knowledge_models import (
     KnowledgeImportTokenScope,
     KnowledgeScope,
 )
-from personal_learning_app.learning_models import Base, GenerationRecipe, LearningUnit
+from personal_learning_app.learning_models import (
+    Base,
+    DailySession,
+    GenerationRecipe,
+    LearningControl,
+    LearningUnit,
+    QuizGenerationJob,
+)
+from personal_learning_app.quiz import session_window
+from personal_learning_app.quiz_storage import (
+    QuizStorageError,
+    get_daily_generation,
+    register_today_generation,
+)
 from personal_learning_app.recovery import prepare_restore
 
 pytestmark = pytest.mark.integration
@@ -124,11 +139,85 @@ def seed_restore_data(engine):
                 ),
             ]
         )
+        now = session.scalar(select(func.clock_timestamp()))
+        plan = generation_plan(
+            now, import_id=session.get(KnowledgeScope, "knowledge").current_import_id
+        )
+        day, end = session_window(now)
+        session.add_all(
+            [
+                DailySession(
+                    id=UUID(int=5001),
+                    session_date=day,
+                    deadline_at=end,
+                    generation_status="RUNNING",
+                    planned_count=len(plan.slots),
+                ),
+                QuizGenerationJob(
+                    id=UUID(int=5002),
+                    session_id=UUID(int=5001),
+                    status="RUNNING",
+                    input_snapshot=plan.model_dump(mode="json"),
+                    execution_token=UUID(int=5003),
+                    lease_expires_at=now + timedelta(minutes=2),
+                    next_run_at=now + timedelta(minutes=10),
+                ),
+            ]
+        )
 
 
 def assert_prepared_preserves_data(before, after):
+    unfinished = {"QUEUED", "RUNNING", "RETRY_WAIT", "BLOCKED_BY_BUDGET", "BLOCKED_BY_RECOVERY"}
+    blocked_sessions = {
+        job["session_id"] for job in before["quiz_generation_jobs"] if job["status"] in unfinished
+    }
+    epoch = after["learning_control"][0]["recovery_epoch"]
     for name, rows in before.items():
-        if name == "knowledge_scopes":
+        if name == "learning_control":
+            assert isinstance(epoch, UUID)
+            assert after[name] == [
+                {
+                    **row,
+                    "recovery_epoch": epoch,
+                    "recovery_required": True,
+                    "projection_rebuild_required": True,
+                }
+                for row in rows
+            ]
+            if rows[0]["recovery_required"]:
+                assert epoch == rows[0]["recovery_epoch"]
+            else:
+                assert epoch != rows[0]["recovery_epoch"]
+        elif name == "daily_sessions":
+            assert after[name] == [
+                row
+                | (
+                    {"generation_status": "BLOCKED_BY_RECOVERY"}
+                    if row["id"] in blocked_sessions
+                    else {}
+                )
+                for row in rows
+            ]
+        elif name == "quiz_generation_jobs":
+            assert after[name] == [
+                row
+                | (
+                    {
+                        "status": "BLOCKED_BY_RECOVERY",
+                        "recovery_epoch": epoch,
+                        "recovery_previous_status": row["recovery_previous_status"]
+                        if row["status"] == "BLOCKED_BY_RECOVERY"
+                        else row["status"],
+                        "execution_token": None,
+                        "lease_expires_at": None,
+                        "recovery_approved_at": None,
+                    }
+                    if row["status"] in unfinished
+                    else {}
+                )
+                for row in rows
+            ]
+        elif name == "knowledge_scopes":
             assert after[name] == [
                 {
                     **row,
@@ -160,33 +249,106 @@ def test_preparation_is_atomic_repeatable_and_preserves_every_other_field(
 ):
     seed_restore_data(migrated_engine)
     before = database_state(migrated_engine)
-    assert prepare_restore(migrated_engine) == {"revoked_tokens": 1, "blocked_scopes": 5}
+    assert prepare_restore(migrated_engine) == {
+        "revoked_tokens": 1,
+        "blocked_scopes": 5,
+        "blocked_generation_jobs": 1,
+    }
     after = database_state(migrated_engine)
     assert_prepared_preserves_data(before, after)
-    assert prepare_restore(migrated_engine) == {"revoked_tokens": 0, "blocked_scopes": 5}
+    assert prepare_restore(migrated_engine) == {
+        "revoked_tokens": 0,
+        "blocked_scopes": 5,
+        "blocked_generation_jobs": 0,
+    }
     assert database_state(migrated_engine) == after
 
 
 def test_empty_database_without_admin_can_be_prepared(migrated_engine):
     before = database_state(migrated_engine)
-    assert prepare_restore(migrated_engine) == {"revoked_tokens": 0, "blocked_scopes": 0}
-    assert database_state(migrated_engine) == before
+    assert prepare_restore(migrated_engine) == {
+        "revoked_tokens": 0,
+        "blocked_scopes": 0,
+        "blocked_generation_jobs": 0,
+    }
+    assert_prepared_preserves_data(before, database_state(migrated_engine))
 
 
-@pytest.mark.parametrize("phase", ["scopes", "commit"])
+def test_restore_preserves_terminal_jobs_inputs_backoff_and_original_blocked_status(
+    migrated_engine,
+):
+    statuses = (
+        "QUEUED",
+        "RUNNING",
+        "RETRY_WAIT",
+        "BLOCKED_BY_BUDGET",
+        "BLOCKED_BY_RECOVERY",
+        "SUCCEEDED",
+        "FAILED",
+        "CANCELLED",
+        "EXPIRED",
+    )
+    with Session(migrated_engine) as session, session.begin():
+        now = session.scalar(select(func.clock_timestamp()))
+        snapshot = generation_plan(now).model_dump(mode="json")
+        epoch = uuid4()
+        for index, status in enumerate(statuses):
+            day, end = session_window(now - timedelta(days=index))
+            daily_id = uuid4()
+            daily = DailySession(id=daily_id, session_date=day, deadline_at=end, planned_count=1)
+            job = QuizGenerationJob(
+                id=uuid4(),
+                session_id=daily_id,
+                status=status,
+                input_snapshot=snapshot,
+                next_run_at=now + timedelta(hours=index + 1),
+                recovery_epoch=epoch,
+                recovery_approved_at=now,
+            )
+            if status == "SUCCEEDED":
+                daily.status = daily.generation_status = "READY"
+                daily.published_at = now
+            elif status in {"FAILED", "CANCELLED", "EXPIRED"}:
+                daily.status = "FAILED"
+                daily.generation_status = "FAILED"
+                daily.closed_at, daily.closed_reason = now, "TEST_FINAL"
+            else:
+                daily.generation_status = status
+            if status == "RUNNING":
+                job.execution_token, job.lease_expires_at = uuid4(), now + timedelta(minutes=2)
+            elif status == "BLOCKED_BY_RECOVERY":
+                job.recovery_previous_status = "RETRY_WAIT"
+            session.add_all([daily, job])
+    before = database_state(migrated_engine)
+    assert prepare_restore(migrated_engine)["blocked_generation_jobs"] == 4
+    after = database_state(migrated_engine)
+    assert_prepared_preserves_data(before, after)
+    assert prepare_restore(migrated_engine)["blocked_generation_jobs"] == 0
+    assert database_state(migrated_engine) == after
+    with Session(migrated_engine) as session, session.begin():
+        assert session.get(LearningControl, 1).recovery_required
+        value = get_daily_generation(session, session_window(now)[0])
+        assert value.job.status == "BLOCKED_BY_RECOVERY"
+        assert value.job.input_snapshot == snapshot
+        with pytest.raises(QuizStorageError, match="RECOVERY_REQUIRED"):
+            register_today_generation(session, None)
+
+
+@pytest.mark.parametrize("phase", ["scopes", "jobs", "commit"])
 def test_failure_rolls_back_tokens_and_all_scopes(signed_in, migrated_engine, phase):
     seed_restore_data(migrated_engine)
     before = database_state(migrated_engine)
 
     def fail_statement(connection, cursor, statement, parameters, context, many):
-        if statement.startswith("UPDATE knowledge_scopes"):
+        table = "quiz_generation_jobs" if phase == "jobs" else "knowledge_scopes"
+        if statement.startswith(f"UPDATE {table}"):
             raise RuntimeError("injected restore failure")
 
     def fail_commit(connection):
         raise RuntimeError("injected commit failure")
 
     name, listener = (
-        ("before_cursor_execute", fail_statement) if phase == "scopes" else ("commit", fail_commit)
+        ("commit", fail_commit) if phase == "commit" else ("before_cursor_execute", fail_statement)
     )
     event.listen(migrated_engine, name, listener)
     try:

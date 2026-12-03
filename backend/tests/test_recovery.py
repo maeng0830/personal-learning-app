@@ -16,7 +16,9 @@ def terminal(monkeypatch):
         database.readiness_code.return_value = None
         monkeypatch.setattr(recovery, "load_settings", Mock())
         monkeypatch.setattr(recovery, "Database", Mock(return_value=database))
-        prepare = Mock(return_value={"revoked_tokens": 2, "blocked_scopes": 3})
+        prepare = Mock(
+            return_value={"revoked_tokens": 2, "blocked_scopes": 3, "blocked_generation_jobs": 1}
+        )
         monkeypatch.setattr(recovery, "prepare_restore", prepare)
         return database, prepare
 
