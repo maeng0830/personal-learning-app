@@ -191,6 +191,19 @@ Item = Annotated[GeneratedMcq | GeneratedSubjective, Field(discriminator="format
 _ITEM_ADAPTER = TypeAdapter(Item)
 
 
+def validate_slot_item(slot: GenerationSlot, value: object) -> Item:
+    if isinstance(value, GeneratedItem):
+        value = value.model_dump(mode="json")
+    item = _ITEM_ADAPTER.validate_python(value)
+    if (
+        item.slot_no != slot.slot_no
+        or item.format != slot.recipe.format
+        or not set(item.claim_ids) <= {context.claim.claim_id for context in slot.claims}
+    ):
+        raise ValueError("Item does not match slot or allowed evidence")
+    return item
+
+
 class SubjectiveGradingRequest(LlmRequest):
     purpose: Literal["SUBJECTIVE_GRADING"]
     item_id: UUID
@@ -295,11 +308,7 @@ def validate_generation_output(
             failures.append(SlotFailure(slot_no=slot.slot_no, code="MISSING_ITEM"))
             continue
         try:
-            item = _ITEM_ADAPTER.validate_python(raw_items[slot.slot_no])
-            if item.format != slot.recipe.format or not set(item.claim_ids) <= {
-                context.claim.claim_id for context in slot.claims
-            }:
-                raise ValueError("Item does not match slot or allowed evidence")
+            item = validate_slot_item(slot, raw_items[slot.slot_no])
         except ValidationError, ValueError:
             failures.append(SlotFailure(slot_no=slot.slot_no, code="INVALID_ITEM"))
             continue

@@ -48,14 +48,15 @@ database.engine.dispose()
 
 VERIFY = """
 from uuid import UUID
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from personal_learning_app.auth import AuthError, PASSWORD_HASH, session_status
 from personal_learning_app.import_auth import require_import_token
 from personal_learning_app.knowledge_eligibility import claim_eligibility
 from personal_learning_app.learning import LearningUnitKey, RecipeKey
 from personal_learning_app.learning_storage import get_learning_unit, get_generation_recipe
-from personal_learning_app.learning_models import LearningControl, QuizGenerationJob
+from personal_learning_app.learning_models import LearningControl, QuizGenerationJob, QuizItem
+from personal_learning_app.quiz_item_storage import get_generation_slots, get_quiz_item
 from personal_learning_app.quiz_storage import get_daily_generation
 from personal_learning_app.settings import Settings
 from personal_learning_app.db import Database
@@ -99,6 +100,15 @@ with Session(database.engine) as session, session.begin():
     daily = session.execute(text("SELECT session_date FROM daily_sessions WHERE id=:id"),
         {"id": UUID(int=5001)}).scalar_one()
     assert get_daily_generation(session, daily).job.id == job.id
+    slots = get_generation_slots(session, job.id)
+    assert len(slots) == 1 and slots[0].status == "VALIDATED"
+    item_id = session.scalar(select(QuizItem.id).where(QuizItem.slot_id == slots[0].id))
+    stored = get_quiz_item(session, item_id)
+    assert stored.item.data["correct_choice_id"] == "A" and stored.item.version == 1
+    assert stored.item.parameters_snapshot == job.input_snapshot["parameters"]
+    assert stored.item.estimated_b == job.input_snapshot["slots"][0]["item_estimated_b"]
+    assert len(stored.claims) == 1
+    assert stored.claims[0].claim_snapshot == job.input_snapshot["slots"][0]["claims"][0]["claim"]
     try:
         require_import_token(session, "pla_import_" + "R" * 43, "knowledge")
     except AuthError as error:
@@ -206,6 +216,7 @@ with Session(database.engine) as session:
     epoch = session.get(LearningControl, 1).recovery_epoch
     job = session.get(QuizGenerationJob, UUID(int=5002))
     snapshot, backoff = job.input_snapshot, job.next_run_at
+artifacts_before = helpers["database_state"](database.engine)
 with tempfile.TemporaryDirectory() as directory:
     path = Path(directory) / "replacement.token"
     issue_import_token(database.engine, ["knowledge"], path)
@@ -248,6 +259,9 @@ with tempfile.TemporaryDirectory() as directory:
             assert error.code == "RECOVERY_REQUIRED"
         else:
             raise AssertionError("FULL import must not resume generation")
+    artifacts_after = helpers["database_state"](database.engine)
+    for name in ("quiz_slots", "quiz_items", "quiz_item_claims"):
+        assert artifacts_after[name] == artifacts_before[name]
 database.engine.dispose()
 """
 

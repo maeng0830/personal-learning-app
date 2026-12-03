@@ -147,7 +147,7 @@ Compose의 시작 순서 제어는 초기 시작을 돕는 기능입니다. 실�
 
 ## 6. DB·migration·상태 확인
 
-Alembic만 스키마를 변경하며 `metadata.create_all()`을 운영 시작 경로에서 호출하지 않습니다. 빈 baseline에 이어 `0002_admin_credentials`에서 관리자 자격과 세션 테이블을, `0003_login_limits`에서 로그인 시도 제한 테이블을 추가합니다. `0004_knowledge_storage`는 3단계 내부 반영 함수가 사용하는 지식 테이블·제약을, `0005_import_tokens`는 import 전용 토큰과 scope 권한을 추가합니다. `0006_learning_identities`는 4단계의 Learning Unit·Recipe identity 두 테이블만 추가하며 행을 seed하지 않습니다. `0007_quiz_generation`은 날짜별 세션·생성 작업과 최소 전역 복구 상태를 추가합니다. 이 migration은 기술용 `learning_control(id=1)` 행만 초기화하며 세션/작업·개인 지식·학습 이력·LLM 설정을 seed하지 않습니다. 생성 작업을 복원 준비의 보류 대상에 포함하고, 문항·응답·채점/이벤트·LLM 설정은 사용하는 후속 기능과 함께 추가합니다. 모델의 metadata는 migration 비교에 사용하며 기동 시 테이블·관리자 행을 생성하지 않습니다.
+Alembic만 스키마를 변경하며 `metadata.create_all()`을 운영 시작 경로에서 호출하지 않습니다. 빈 baseline에 이어 `0002_admin_credentials`에서 관리자 자격과 세션 테이블을, `0003_login_limits`에서 로그인 시도 제한 테이블을 추가합니다. `0004_knowledge_storage`는 3단계 내부 반영 함수가 사용하는 지식 테이블·제약을, `0005_import_tokens`는 import 전용 토큰과 scope 권한을 추가합니다. `0006_learning_identities`는 4단계의 Learning Unit·Recipe identity 두 테이블만 추가하며 행을 seed하지 않습니다. `0007_quiz_generation`은 날짜별 세션·생성 작업과 최소 전역 복구 상태를 추가합니다. 이 migration은 기술용 `learning_control(id=1)` 행만 초기화하며 세션/작업·개인 지식·학습 이력·LLM 설정을 seed하지 않습니다. 생성 작업을 복원 준비의 보류 대상에 포함합니다. `0008_quiz_items`는 슬롯·비공개 문항·전체 Claim 근거의 테이블·제약을 빈 상태로 추가하고 불변 지식 버전과 연결합니다. 스키마 적용과 문항 공개는 별개이며 응답·채점/이벤트·LLM 설정은 사용하는 후속 기능과 함께 추가합니다. 모델의 metadata는 migration 비교에 사용하며 기동 시 테이블·관리자 행을 생성하지 않습니다.
 
 동시에 실행된 migration 명령은 같은 PostgreSQL advisory lock을 획득한 한 연결에서 순차 처리합니다. 잠금 대기는 최대 30초이며 실패하면 명령을 실패로 종료합니다. Alembic에 전달한 동일 연결에서 잠금을 유지하고, 트랜잭션이 끝나도 연결 수명 동안 보호되는 session advisory lock을 사용합니다. 소스의 migration head는 하나로 유지합니다.
 

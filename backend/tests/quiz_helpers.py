@@ -7,8 +7,8 @@ from personal_learning_app.learning_llm import ClaimContext, GenerationSlot
 from personal_learning_app.quiz import GenerationPlan
 
 
-def generation_plan(now, *, count=1, import_id=None):
-    template = slot()
+def generation_plan(now, *, count=1, import_id=None, claims=None, subjective=False):
+    template = slot(subjective=subjective)
     original = context()
     slots = []
     for number in range(1, count + 1):
@@ -19,12 +19,13 @@ def generation_plan(now, *, count=1, import_id=None):
                 unit=template.unit.model_copy(update={"vault_id": vault}),
                 recipe=template.recipe,
                 item_estimated_b=template.item_estimated_b,
-                claims=(
+                claims=tuple(
                     ClaimContext(
                         vault_id=vault,
                         import_id=import_id or UUID(int=100),
-                        claim=original.claim,
-                    ),
+                        claim=claim,
+                    )
+                    for claim in (claims if claims is not None else (original.claim,))
                 ),
             )
         )

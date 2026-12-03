@@ -9,7 +9,14 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from personal_learning_app.db import require_transaction
-from personal_learning_app.learning_models import DailySession, LearningControl, QuizGenerationJob
+from personal_learning_app.learning_models import (
+    DailySession,
+    LearningControl,
+    QuizGenerationJob,
+    QuizItem,
+    QuizItemClaim,
+    QuizSlot,
+)
 from personal_learning_app.quiz import GenerationPlan, session_window
 
 UNFINISHED_GENERATION_STATES = (
@@ -41,7 +48,10 @@ def _now(session: Session) -> datetime:
 
 def _require_flushed_quiz_state(session: Session) -> None:
     if any(
-        isinstance(row, (LearningControl, DailySession, QuizGenerationJob))
+        isinstance(
+            row,
+            (LearningControl, DailySession, QuizGenerationJob, QuizSlot, QuizItem, QuizItemClaim),
+        )
         and session.is_modified(row, include_collections=False)
         for row in session.dirty
     ):

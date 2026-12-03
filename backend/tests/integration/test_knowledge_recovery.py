@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from knowledge_helpers import SCOPE, assert_error, document, encoded_export, publish
+from learning_llm_helpers import generated_item
 from quiz_helpers import generation_plan
 from sqlalchemy import event, func, select, text
 from sqlalchemy.orm import Session
@@ -41,6 +42,7 @@ from personal_learning_app.learning_models import (
     QuizGenerationJob,
 )
 from personal_learning_app.quiz import session_window
+from personal_learning_app.quiz_item_storage import ensure_generation_slots, store_generated_item
 from personal_learning_app.quiz_storage import (
     QuizStorageError,
     get_daily_generation,
@@ -163,6 +165,16 @@ def seed_restore_data(engine):
                     next_run_at=now + timedelta(minutes=10),
                 ),
             ]
+        )
+        session.flush()
+        ensure_generation_slots(session, UUID(int=5002))
+        store_generated_item(
+            session,
+            UUID(int=5002),
+            1,
+            generated_item(),
+            execution_token=UUID(int=5003),
+            recovery_epoch=None,
         )
 
 
