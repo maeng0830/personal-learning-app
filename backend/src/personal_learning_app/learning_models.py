@@ -4,10 +4,12 @@ from datetime import date, datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     ForeignKeyConstraint,
     Integer,
@@ -188,3 +190,96 @@ class QuizGenerationJob(Base):
     recovery_previous_status: Mapped[str | None] = mapped_column(Text)
     recovery_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class QuizSlot(Base):
+    __tablename__ = "quiz_slots"
+    __table_args__ = (
+        UniqueConstraint("generation_job_id", "slot_no", name="quiz_slots_number"),
+        UniqueConstraint("generation_job_id", "unit_id", name="quiz_slots_unit"),
+        CheckConstraint("slot_no > 0", name="quiz_slots_positive_number"),
+        CheckConstraint(
+            "status IN ('PENDING','GENERATING','VALIDATED','EXCLUDED')", name="quiz_slots_status"
+        ),
+        CheckConstraint(
+            "jsonb_typeof(input_snapshot) = 'object' AND input_snapshot ? 'slot_no' "
+            "AND input_snapshot -> 'slot_no' = to_jsonb(slot_no)",
+            name="quiz_slots_snapshot",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    generation_job_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("quiz_generation_jobs.id"))
+    slot_no: Mapped[int] = mapped_column(Integer)
+    unit_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("learning_units.id"))
+    recipe_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("generation_recipes.id"))
+    input_snapshot: Mapped[dict] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(Text, server_default=text("'PENDING'"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class QuizItem(Base):
+    __tablename__ = "quiz_items"
+    __table_args__ = (
+        UniqueConstraint("slot_id", name="quiz_items_slot"),
+        CheckConstraint("version = 1", name="quiz_items_version"),
+        CheckConstraint("format IN ('MCQ','SUBJECTIVE')", name="quiz_items_format"),
+        CheckConstraint("estimated_b BETWEEN -3 AND 3", name="quiz_items_difficulty"),
+        CheckConstraint(
+            "jsonb_typeof(data) = 'object' AND data ? 'format' "
+            "AND data -> 'format' = to_jsonb(format)",
+            name="quiz_items_data",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(parameters_snapshot) = 'object' "
+            "AND parameters_snapshot ? 'algorithm_version' "
+            "AND parameters_snapshot -> 'algorithm_version' = to_jsonb('simple-learning-v1'::text)",
+            name="quiz_items_parameters",
+        ),
+        CheckConstraint(
+            "(invalidated_at IS NULL AND invalidation_reason IS NULL) OR "
+            "(invalidated_at IS NOT NULL AND invalidation_reason IS NOT NULL)",
+            name="quiz_items_invalidation",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    slot_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("quiz_slots.id"))
+    version: Mapped[int] = mapped_column(Integer, server_default=text("1"))
+    format: Mapped[str] = mapped_column(Text)
+    estimated_b: Mapped[float] = mapped_column(Float)
+    data: Mapped[dict] = mapped_column(JSONB)
+    parameters_snapshot: Mapped[dict] = mapped_column(JSONB)
+    invalidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    invalidation_reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class QuizItemClaim(Base):
+    __tablename__ = "quiz_item_claims"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["import_id", "vault_id", "claim_id"],
+            [
+                "knowledge_claim_versions.import_id",
+                "knowledge_claim_versions.vault_id",
+                "knowledge_claim_versions.claim_id",
+            ],
+            name="quiz_item_claims_version",
+        ),
+        CheckConstraint("verification_revision > 0", name="quiz_item_claims_revision"),
+        CheckConstraint("content_hash ~ '^[0-9a-f]{64}$'", name="quiz_item_claims_hash"),
+        CheckConstraint(
+            "jsonb_typeof(claim_snapshot) = 'object' AND claim_snapshot ? 'claim_id' "
+            "AND claim_snapshot -> 'claim_id' = to_jsonb(claim_id)",
+            name="quiz_item_claims_snapshot",
+        ),
+    )
+
+    item_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("quiz_items.id"), primary_key=True)
+    vault_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    claim_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    import_id: Mapped[UUID] = mapped_column(Uuid)
+    content_hash: Mapped[str] = mapped_column(Text)
+    verification_revision: Mapped[int] = mapped_column(BigInteger)
+    claim_snapshot: Mapped[dict] = mapped_column(JSONB)

@@ -2,7 +2,7 @@
 
 이 문서는 WSL에서 `personal-learning-app`의 실행 기반을 설치하고, DB 스키마를 적용한 뒤 로컬 브라우저로 연결하는 절차를 설명합니다. 시작 순서는 **비밀 설정 생성 → 이미지 빌드 → DB 준비 대기 → migration → 앱 실행**입니다. 설정·보호 경계는 [실행·인증 설계](design/runtime-and-auth.md), 기능별 진행 상태는 [구현 계획](implementation-plan.md)을 따릅니다.
 
-현재 코드는 React 로그인 화면, 인증·health·scope 관리·지식 가져오기/이력·출제 자격 조회 API, 전용 PostgreSQL과 migration, 로컬 관리자 초기 설정·재설정을 제공합니다. import 전용 토큰의 로컬 발급·목록·폐기와 Bearer 인증도 제공합니다. 로컬 복원 준비와 학습 단위·Recipe·날짜별 세션/생성 작업의 내부 저장 함수도 제공합니다. 퀴즈 API·작업 실행기·UI는 후속 작업입니다. migration은 인증·지식·학습 스키마와 기술용 전역 복구 행 하나를 생성하며 관리자·시도 제한 행·예제 지식·학습 이력·LLM 설정은 자동으로 넣지 않습니다. 기존 운영 앱에 반영하려면 아래 업데이트 절차로 이미지를 갱신해야 합니다.
+현재 코드는 React 로그인 화면, 인증·health·scope 관리·지식 가져오기/이력·출제 자격 조회 API, 전용 PostgreSQL과 migration, 로컬 관리자 초기 설정·재설정을 제공합니다. import 전용 토큰의 로컬 발급·목록·폐기와 Bearer 인증도 제공합니다. 로컬 복원 준비와 학습 단위·Recipe·날짜별 세션/생성 작업, 슬롯·비공개 문항·전체 근거의 내부 저장 함수도 제공합니다. 퀴즈 API·작업 실행기·UI는 후속 작업입니다. migration은 인증·지식·학습 스키마와 기술용 전역 복구 행 하나를 생성하며 관리자·시도 제한 행·예제 지식·학습 이력·LLM 설정은 자동으로 넣지 않습니다. 기존 운영 앱에 반영하려면 아래 업데이트 절차로 이미지를 갱신해야 합니다.
 
 ## 1. 실행 조건
 
@@ -189,7 +189,7 @@ python3 scripts/manage-db.py restore .local/backups/실제-백업-파일.dump
 
 1. 호환되는 현재 코드의 앱 이미지를 빌드합니다.
 2. 해당 격리 DB에 `alembic upgrade head`를 실행합니다. 백업보다 코드가 오래됐거나 migration이 실패하면 중단하고 호환되는 코드를 준비합니다. 자동 downgrade·강제 revision 변경은 하지 않습니다.
-3. **출력된 격리 프로젝트의** `run --rm --no-deps app python -m personal_learning_app.recovery prepare-restore`를 대화형으로 실행합니다. 웹 앱·작업 실행기가 중지된 복원 대상인지 확인한 뒤 `RESTORE`를 입력합니다. 같은 트랜잭션에서 유효 import 토큰을 모두 폐기하고 모든 scope를 `BLOCKED`·`requires_new_revision=true`·`RESTORE_REQUIRED`로 표시하며 진행 중 import의 점유/이전 상태를 초기화합니다. 이미 폐기된 시각·head·불변 지식·등록 경로/version·enabled·관리자/세션·학습 이력은 보존합니다. 등록이나 관리자가 없는 DB도 같은 명령을 실행할 수 있습니다. 전역 복구 epoch와 `recovery_required=true`·`projection_rebuild_required=true`를 기록하고 미완료 생성 작업을 `BLOCKED_BY_RECOVERY`로 보류합니다. 원래 작업 상태·입력 snapshot·다음 실행 시각은 보존하고 실행 token/lease·이전 재개 승인을 지웁니다. 이미 보류 중이면 같은 epoch를 유지하고 완료/최종 실패 작업은 바꾸지 않습니다. 성공 출력의 생성 작업 수는 이번 실행에서 새로 보류한 개수입니다.
+3. **출력된 격리 프로젝트의** `run --rm --no-deps app python -m personal_learning_app.recovery prepare-restore`를 대화형으로 실행합니다. 웹 앱·작업 실행기가 중지된 복원 대상인지 확인한 뒤 `RESTORE`를 입력합니다. 같은 트랜잭션에서 유효 import 토큰을 모두 폐기하고 모든 scope를 `BLOCKED`·`requires_new_revision=true`·`RESTORE_REQUIRED`로 표시하며 진행 중 import의 점유/이전 상태를 초기화합니다. 이미 폐기된 시각·head·불변 지식·등록 경로/version·enabled·관리자/세션·학습 이력은 보존합니다. 등록이나 관리자가 없는 DB도 같은 명령을 실행할 수 있습니다. 전역 복구 epoch와 `recovery_required=true`·`projection_rebuild_required=true`를 기록하고 미완료 생성 작업을 `BLOCKED_BY_RECOVERY`로 보류합니다. 원래 작업 상태·입력 snapshot·다음 실행 시각은 보존하고 실행 token/lease·이전 재개 승인을 지웁니다. 이미 보류 중이면 같은 epoch를 유지하고 완료/최종 실패 작업은 바꾸지 않습니다. 슬롯·문항·정답/rubric·입력 Claim 근거는 보존하며 준비 명령이 다시 생성하거나 공개하지 않습니다. 성공 출력의 생성 작업 수는 이번 실행에서 새로 보류한 개수입니다.
 4. 같은 격리 프로젝트의 `run --rm --no-deps app python -m personal_learning_app.admin reset-password`를 대화형으로 실행합니다. `RESET` 확인과 새 비밀번호 숨김 입력을 마치면 복원된 모든 세션이 삭제됩니다. 관리자가 없던 백업만 `init`으로 초기 설정합니다.
 
 `run`은 서비스 포트를 게시하지 않으며 웹 서버를 시작하지 않습니다. 비밀번호나 확인 문구를 인자·파이프·환경변수로 전달하거나 `-T`를 추가하지 않습니다. 백업 시점의 과거 세션과 토큰이 다시 유효해질 수 있으므로 복원 준비와 재설정 전에는 웹 앱을 시작하지 않습니다. 단계 하나라도 실패하면 후속 단계를 멈추고 앱을 시작하지 않습니다. 복원 준비는 실패 시 전체 rollback하며, commit 응답 유실 등으로 결과가 불확실하면 다시 실행합니다. 이미 폐기한 토큰의 시각은 바뀌지 않습니다. 이 도구는 운영 DB 교체나 격리 데이터를 운영으로 합치는 기능을 제공하지 않습니다.
@@ -403,3 +403,9 @@ WSL과 Windows PowerShell에서 `/`, `/health/live`, `/health/ready`, `/api/v1/a
 최종 `bash scripts/check-runtime.sh`는 종료 코드 **0**으로 완료했습니다. 단위 **474개**·PostgreSQL 통합 **338개**, 프론트엔드 타입/린트/빌드·Python 정적/형식 검사·HTTP/DB 복구·컨테이너 재생성·전체 백업/격리 복원·실제 TTY 복구 준비/재설정·잘린 백업 rollback을 통과했습니다. 가짜 단위·Recipe 행을 담은 custom dump를 별도 DB에 복원해 같은 ID가 유지되는지 확인했으며 복구 준비가 이 행을 변경하지 않는 것도 검사했습니다. 테스트 프로젝트·볼륨은 정리했습니다. 운영 앱/DB migration·운영 데이터 복원·실제 Vault/LLM·Windows 수동 검증은 수행하지 않았습니다.
 
 2026-12-03 세션·생성 작업 저장과 복원 보류를 추가한 최종 전체 기반 검증을 종료 코드 0으로 완료했습니다. 단위 테스트 493개·PostgreSQL 통합 398개와 프론트엔드 타입/린트/빌드·Python 정적/형식 검사·HTTP/DB 복구·컨테이너 재생성·전체 백업/격리 복원·TTY 준비/재설정·잘린 복원 rollback을 포함합니다. 집중 테스트 102개에서는 중복/동시 등록·자정 경계·원자적 등록 rollback·DB 제약·migration 보존, 등록/복원 경쟁·미완료 작업 보류와 완료 작업 보존을 확인했습니다. 실제 custom dump에는 실행 중 가짜 생성 작업을 포함해 ID·입력·backoff 복원과 token/lease 무효화·전역/작업 보류를 검사했고, 새 FULL 성공 후에도 신규 등록이 차단됨을 확인했습니다. 미저장 변경 유실 방지를 보완한 최종 코드로 전체 검증을 재실행했습니다. 일반/잠금 조회의 미저장 변경 거부·flush 후 보존과 변경 없는 캐시의 최신 값 갱신을 포함한 회귀 13개를 추가했습니다. 첫 전체 실행의 스크립트 줄 길이 오류도 수정했으며 테스트 자원은 정리했습니다. 운영 앱/DB·실제 Vault·LLM·Windows 수동 검증은 이번 변경에서 실행하거나 수정하지 않았습니다. 생성 실행기·퀴즈 API/UI·재개 명령은 후속 구현입니다.
+
+2026-12-03 `0008_quiz_items`에서 슬롯·비공개 문항·전체 Claim 근거와 제약을 추가했습니다. 배포 시 기존 절차대로 백업 후 명시적 migration이 필요하며 테이블 생성이 문항 공개를 시작하지 않습니다. 저장 함수는 원래 지식 버전과 입력 일치, 현재 token/lease·복구 epoch·날짜, 충돌 시 원본 보존을 검사합니다. 전체 입력 Claim은 인용 여부와 무관하게 보존합니다. 현재 import와 복원 준비는 이 비공개 원본을 변경하지 않으며 공개·현재 게이트·무효화/replay 연결은 후속 범위입니다.
+
+4-C-3 구현 검증 당시 전체 `bash scripts/check-runtime.sh`를 종료 코드 0으로 완료했습니다. 단위 500개·PostgreSQL 통합 453개와 프론트엔드 타입/린트/빌드·Python 정적/형식 검사·HTTP/DB 복구·실제 백업/격리 복원·컨테이너 재생성·TTY 복원 준비/재설정·잘린 복원 rollback을 통과했습니다. 집중 241개에는 문항/전체 근거 보존·동시/중복 쓰기·오래된 실행 거부·저장 후 자정/lease 만료의 원자적 rollback·JSON null/숫자 식별자 거부를 포함합니다. 실제 dump에서 문항 ID·정답·학습 파라미터·근거가 복원되며 새 FULL과 복원 준비 뒤에도 원본이 유지됨을 확인했습니다.
+
+리뷰 보완으로 0007 스키마에 실제 실행 중인 기존 세션·작업을 만든 뒤 0008 migration 전후 보존을 비교하도록 migration 테스트를 강화했습니다. 보완 후 관련 집중 테스트 241개는 통과했습니다. 전체 기반 검증을 다시 실행했으나 단위 500개와 정적/형식 검사 통과 뒤 통합 테스트 도중 프로세스가 종료 코드 143으로 끝났고 pytest 요약을 얻지 못했습니다. 따라서 보완 후 전체 기반 검증은 완료로 기록하지 않습니다. 테스트 프로젝트·볼륨은 정리했습니다. 운영 앱/DB·실제 Vault/LLM·Windows 수동 검증은 이번 작업에서 변경하거나 실행하지 않았습니다.
