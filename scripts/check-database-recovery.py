@@ -55,6 +55,8 @@ from personal_learning_app.import_auth import require_import_token
 from personal_learning_app.knowledge_eligibility import claim_eligibility
 from personal_learning_app.learning import LearningUnitKey, RecipeKey
 from personal_learning_app.learning_storage import get_learning_unit, get_generation_recipe
+from personal_learning_app.learning_models import LearningControl, QuizGenerationJob
+from personal_learning_app.quiz_storage import get_daily_generation
 from personal_learning_app.settings import Settings
 from personal_learning_app.db import Database
 settings = Settings()
@@ -84,6 +86,19 @@ with Session(database.engine) as session, session.begin():
     assert recipe.created_at.utcoffset().total_seconds() == 0
     assert session.execute(text("SELECT count(*) FROM learning_units")).scalar_one() == 1
     assert session.execute(text("SELECT count(*) FROM generation_recipes")).scalar_one() == 1
+    job = session.get(QuizGenerationJob, UUID(int=5002))
+    assert job.status == "RUNNING" and job.execution_token == UUID(int=5003)
+    assert job.lease_expires_at is not None and job.next_run_at > job.created_at
+    assert job.input_snapshot["execution_backend"] == "SCRIPTED"
+    claim_id = job.input_snapshot["slots"][0]["claims"][0]["claim"]["claim_id"]
+    assert claim_id == "claim:demo:ready-only"
+    assert job.recovery_epoch is job.recovery_previous_status is job.recovery_approved_at is None
+    control = session.get(LearningControl, 1)
+    assert not control.recovery_required and not control.projection_rebuild_required
+    assert control.recovery_epoch is None
+    daily = session.execute(text("SELECT session_date FROM daily_sessions WHERE id=:id"),
+        {"id": UUID(int=5001)}).scalar_one()
+    assert get_daily_generation(session, daily).job.id == job.id
     try:
         require_import_token(session, "pla_import_" + "R" * 43, "knowledge")
     except AuthError as error:
@@ -169,6 +184,7 @@ RESYNC = """
 import runpy
 import sys
 import tempfile
+from uuid import UUID
 from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -178,12 +194,18 @@ from personal_learning_app.knowledge import parse_export
 from personal_learning_app.knowledge_eligibility import claim_eligibility
 from personal_learning_app.knowledge_imports import start_import, finish_import
 from personal_learning_app.knowledge_models import KnowledgeScope
+from personal_learning_app.learning_models import LearningControl, QuizGenerationJob
+from personal_learning_app.quiz_storage import QuizStorageError, register_today_generation
 from personal_learning_app.settings import Settings
 settings = Settings()
 assert settings.app_env == "test" and settings.postgres_db.startswith("pla_test_")
 database = Database(settings)
 sys.path[:0] = ["tests", "tests/integration"]
 helpers = runpy.run_path("tests/integration/test_knowledge_recovery.py")
+with Session(database.engine) as session:
+    epoch = session.get(LearningControl, 1).recovery_epoch
+    job = session.get(QuizGenerationJob, UUID(int=5002))
+    snapshot, backoff = job.input_snapshot, job.next_run_at
 with tempfile.TemporaryDirectory() as directory:
     path = Path(directory) / "replacement.token"
     issue_import_token(database.engine, ["knowledge"], path)
@@ -212,6 +234,20 @@ with tempfile.TemporaryDirectory() as directory:
         assert all(row.sync_state == "BLOCKED" and row.requires_new_revision
             for row in session.scalars(select(KnowledgeScope)
                 .where(KnowledgeScope.scope_key != "knowledge")))
+        control = session.get(LearningControl, 1)
+        assert control.recovery_required and control.projection_rebuild_required
+        assert control.recovery_epoch == epoch
+        job = session.get(QuizGenerationJob, UUID(int=5002))
+        assert job.status == "BLOCKED_BY_RECOVERY" and job.recovery_previous_status == "RUNNING"
+        assert job.execution_token is job.lease_expires_at is job.recovery_approved_at is None
+        assert job.input_snapshot == snapshot and job.next_run_at == backoff
+    with Session(database.engine) as session, session.begin():
+        try:
+            register_today_generation(session, None)
+        except QuizStorageError as error:
+            assert error.code == "RECOVERY_REQUIRED"
+        else:
+            raise AssertionError("FULL import must not resume generation")
 database.engine.dispose()
 """
 

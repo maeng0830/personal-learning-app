@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from personal_learning_app.auth import AdminCredential
 from personal_learning_app.db import Database
 from personal_learning_app.knowledge_models import KnowledgeImportToken, KnowledgeScope
+from personal_learning_app.quiz_storage import prepare_generation_restore
 from personal_learning_app.settings import load_settings
 
 USAGE = "사용법: python -m personal_learning_app.recovery prepare-restore"
@@ -36,7 +37,8 @@ def prepare_restore(engine: Engine) -> dict[str, int]:
                 last_error_code="RESTORE_REQUIRED",
             )
         ).rowcount
-    return {"revoked_tokens": tokens, "blocked_scopes": scopes}
+        jobs = prepare_generation_restore(session)
+    return {"revoked_tokens": tokens, "blocked_scopes": scopes, "blocked_generation_jobs": jobs}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -66,10 +68,12 @@ def main(argv: list[str] | None = None) -> int:
         result = prepare_restore(database.engine)
         print(
             f"복원 준비 완료: 토큰 {result['revoked_tokens']}개 폐기, "
-            f"scope {result['blocked_scopes']}개 차단."
+            f"scope {result['blocked_scopes']}개 차단, "
+            f"생성 작업 {result['blocked_generation_jobs']}개 보류."
         )
         print("앱 시작 전 관리자 비밀번호를 재설정하고 필요한 토큰만 새로 발급해 주세요.")
         print("각 scope는 최신 상태를 내보낸 새 revision의 FULL을 가져와야 차단이 해제됩니다.")
+        print("학습 전역 보류는 FULL로 해제되지 않습니다. 작업 재개 명령은 아직 제공하지 않습니다.")
         return 0
     except KeyboardInterrupt:
         print("\n작업을 취소했습니다. 완료 여부를 확인하고 다시 실행해 주세요.", file=sys.stderr)
