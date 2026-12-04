@@ -37,6 +37,7 @@ from personal_learning_app.learning_models import (
     Base,
     DailySession,
     GenerationRecipe,
+    GradingJob,
     LearningControl,
     LearningUnit,
     QuizGenerationJob,
@@ -46,6 +47,7 @@ from personal_learning_app.learning_models import (
     QuizSlot,
 )
 from personal_learning_app.quiz import session_window
+from personal_learning_app.quiz_grading_storage import _new_plan
 from personal_learning_app.quiz_item_storage import ensure_generation_slots, store_generated_item
 from personal_learning_app.quiz_storage import (
     QuizStorageError,
@@ -72,7 +74,7 @@ def database_state(engine):
         }
 
 
-def seed_restore_data(engine):
+def seed_restore_data(engine, *, include_grading=True):
     """가짜 지식·여러 동기화 상태·폐기 전후 토큰을 실제 백업 검증에서도 재사용합니다."""
     for key in ("knowledge", "disabled", "empty", "broken", "reading"):
         mapping = (
@@ -183,6 +185,26 @@ def seed_restore_data(engine):
         # 공개·수락이 끝난 전날 이력을 별도로 만들어 복원 시 원본/순번 보존을 검사합니다.
         accepted = now - timedelta(days=1)
         historical_plan = generation_plan(accepted, import_id=plan.slots[0].claims[0].import_id)
+        selected = historical_plan.slots[0].model_copy(
+            update={
+                "recipe": historical_plan.slots[0].recipe.model_copy(
+                    update={"format": "SUBJECTIVE"}
+                )
+            }
+        )
+        historical_plan = historical_plan.model_copy(update={"slots": (selected,)})
+        question = generated_item(subjective=True)
+        session.add(
+            GenerationRecipe(
+                id=UUID(int=4003),
+                prior_version="recipe-prior-v1",
+                format="SUBJECTIVE",
+                objective="RECALL",
+                reasoning_depth=1,
+                context_complexity=1,
+            )
+        )
+        session.flush()
         historical_day, historical_end = session_window(accepted)
         session.add(
             DailySession(
@@ -211,7 +233,7 @@ def seed_restore_data(engine):
                 generation_job_id=UUID(int=6002),
                 slot_no=1,
                 unit_id=UUID(int=4001),
-                recipe_id=UUID(int=4002),
+                recipe_id=UUID(int=4003),
                 status="VALIDATED",
                 input_snapshot=historical_plan.slots[0].model_dump(mode="json"),
             )
@@ -221,10 +243,10 @@ def seed_restore_data(engine):
             QuizItem(
                 id=UUID(int=6004),
                 slot_id=UUID(int=6003),
-                format="MCQ",
+                format="SUBJECTIVE",
                 version=1,
                 estimated_b=stored.item.estimated_b,
-                data=stored.item.data,
+                data=question,
                 parameters_snapshot=stored.item.parameters_snapshot,
             )
         )
@@ -252,11 +274,11 @@ def seed_restore_data(engine):
                 confidence=4,
                 receipt_seq=1,
                 accepted_at=accepted,
-                answer={"format": "MCQ", "choice_id": "B"},
+                answer={"format": "SUBJECTIVE", "text": "개발용 가상 학습자 답변입니다."},
                 input_snapshot={
                     "schema_version": 1,
                     "slot": historical_plan.slots[0].model_dump(mode="json"),
-                    "item": stored.item.data,
+                    "item": question,
                     "item_estimated_b": stored.item.estimated_b,
                     "parameters": stored.item.parameters_snapshot,
                     "contribution_weight": 1,
@@ -276,6 +298,22 @@ def seed_restore_data(engine):
         )
         session.get(LearningControl, 1).next_receipt_seq = 2
         session.flush()
+        if include_grading:
+            response = session.get(QuizResponse, UUID(int=6005))
+            session.add(
+                GradingJob(
+                    id=UUID(int=6007),
+                    response_id=response.id,
+                    status="RUNNING",
+                    execution_token=UUID(int=6008),
+                    lease_expires_at=now + timedelta(minutes=2),
+                    next_run_at=now + timedelta(minutes=10),
+                    input_snapshot=_new_plan(response, "SCRIPTED", "grading-v1").model_dump(
+                        mode="json"
+                    ),
+                )
+            )
+            session.flush()
 
 
 def assert_prepared_preserves_data(before, after):
@@ -310,7 +348,7 @@ def assert_prepared_preserves_data(before, after):
                 )
                 for row in rows
             ]
-        elif name == "quiz_generation_jobs":
+        elif name in {"quiz_generation_jobs", "grading_jobs"}:
             assert after[name] == [
                 row
                 | (
@@ -322,7 +360,9 @@ def assert_prepared_preserves_data(before, after):
                         else row["status"],
                         "execution_token": None,
                         "lease_expires_at": None,
-                        "recovery_approved_at": None,
+                        **(
+                            {"recovery_approved_at": None} if name == "quiz_generation_jobs" else {}
+                        ),
                     }
                     if row["status"] in unfinished
                     else {}
@@ -365,6 +405,7 @@ def test_preparation_is_atomic_repeatable_and_preserves_every_other_field(
         "revoked_tokens": 1,
         "blocked_scopes": 5,
         "blocked_generation_jobs": 1,
+        "blocked_grading_jobs": 1,
     }
     after = database_state(migrated_engine)
     assert_prepared_preserves_data(before, after)
@@ -372,6 +413,7 @@ def test_preparation_is_atomic_repeatable_and_preserves_every_other_field(
         "revoked_tokens": 0,
         "blocked_scopes": 5,
         "blocked_generation_jobs": 0,
+        "blocked_grading_jobs": 0,
     }
     assert database_state(migrated_engine) == after
 
@@ -382,6 +424,7 @@ def test_empty_database_without_admin_can_be_prepared(migrated_engine):
         "revoked_tokens": 0,
         "blocked_scopes": 0,
         "blocked_generation_jobs": 0,
+        "blocked_grading_jobs": 0,
     }
     assert_prepared_preserves_data(before, database_state(migrated_engine))
 

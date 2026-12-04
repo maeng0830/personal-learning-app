@@ -319,3 +319,50 @@ class QuizResponse(Base):
     accepted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     answer: Mapped[dict] = mapped_column(JSONB)
     input_snapshot: Mapped[dict] = mapped_column(JSONB)
+
+
+class GradingJob(Base):
+    __tablename__ = "grading_jobs"
+    __table_args__ = (
+        UniqueConstraint("response_id", name="grading_jobs_response"),
+        CheckConstraint(
+            "status IN ('QUEUED','RUNNING','RETRY_WAIT','BLOCKED_BY_RECOVERY',"
+            "'SUCCEEDED','FAILED','CANCELLED')",
+            name="grading_jobs_status",
+        ),
+        CheckConstraint(
+            "(status = 'RUNNING' AND execution_token IS NOT NULL AND lease_expires_at IS NOT NULL) "
+            "OR (status <> 'RUNNING' AND execution_token IS NULL AND lease_expires_at IS NULL)",
+            name="grading_jobs_lease",
+        ),
+        CheckConstraint(
+            "(status = 'BLOCKED_BY_RECOVERY' AND recovery_epoch IS NOT NULL "
+            "AND recovery_previous_status IS NOT NULL "
+            "AND recovery_previous_status IN ('QUEUED','RUNNING','RETRY_WAIT')) "
+            "OR (status <> 'BLOCKED_BY_RECOVERY' AND recovery_previous_status IS NULL)",
+            name="grading_jobs_recovery",
+        ),
+        CheckConstraint(
+            "COALESCE(jsonb_typeof(input_snapshot) = 'object' "
+            "AND input_snapshot -> 'schema_version' = '1'::jsonb "
+            "AND input_snapshot -> 'execution_backend' = '\"SCRIPTED\"'::jsonb "
+            "AND input_snapshot -> 'request' -> 'schema_version' = '1'::jsonb "
+            "AND input_snapshot -> 'request' -> 'purpose' = '\"SUBJECTIVE_GRADING\"'::jsonb "
+            "AND input_snapshot -> 'request' -> 'response_id' = "
+            "to_jsonb(response_id::text), false)",
+            name="grading_jobs_snapshot",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    response_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("responses.id"))
+    status: Mapped[str] = mapped_column(Text, server_default=text("'QUEUED'"))
+    input_snapshot: Mapped[dict] = mapped_column(JSONB)
+    execution_token: Mapped[UUID | None] = mapped_column(Uuid)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_run_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    recovery_epoch: Mapped[UUID | None] = mapped_column(Uuid)
+    recovery_previous_status: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

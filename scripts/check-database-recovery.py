@@ -56,7 +56,7 @@ from personal_learning_app.knowledge_eligibility import claim_eligibility
 from personal_learning_app.learning import LearningUnitKey, RecipeKey
 from personal_learning_app.learning_storage import get_learning_unit, get_generation_recipe
 from personal_learning_app.learning_models import (
-    LearningControl, QuizGenerationJob, QuizItem, QuizResponse,
+    GradingJob, LearningControl, QuizGenerationJob, QuizItem, QuizResponse,
 )
 from personal_learning_app.quiz_item_storage import get_generation_slots, get_quiz_item
 from personal_learning_app.quiz_storage import get_daily_generation
@@ -88,7 +88,7 @@ with Session(database.engine) as session, session.begin():
     assert unit.created_at.utcoffset().total_seconds() == 0
     assert recipe.created_at.utcoffset().total_seconds() == 0
     assert session.execute(text("SELECT count(*) FROM learning_units")).scalar_one() == 1
-    assert session.execute(text("SELECT count(*) FROM generation_recipes")).scalar_one() == 1
+    assert session.execute(text("SELECT count(*) FROM generation_recipes")).scalar_one() == 2
     job = session.get(QuizGenerationJob, UUID(int=5002))
     assert job.status == "RUNNING" and job.execution_token == UUID(int=5003)
     assert job.lease_expires_at is not None and job.next_run_at > job.created_at
@@ -113,9 +113,15 @@ with Session(database.engine) as session, session.begin():
     response = session.get(QuizResponse, UUID(int=6005))
     assert response.item_id == UUID(int=6004) and response.receipt_seq == 1
     assert response.submission_key == UUID(int=6006) and response.confidence == 4
-    assert response.answer == {"format": "MCQ", "choice_id": "B"}
-    assert response.input_snapshot["item"] == stored.item.data
+    assert response.answer == {"format": "SUBJECTIVE", "text": "개발용 가상 학습자 답변입니다."}
+    assert response.input_snapshot["item"] == session.get(QuizItem, UUID(int=6004)).data
     assert response.input_snapshot["parameters"] == stored.item.parameters_snapshot
+    grading = session.get(GradingJob, UUID(int=6007))
+    assert grading.status == "RUNNING" and grading.execution_token == UUID(int=6008)
+    assert grading.lease_expires_at is not None
+    assert grading.input_snapshot["request"]["response_id"] == str(response.id)
+    assert grading.input_snapshot["request"]["answer"] == response.answer["text"]
+    assert grading.input_snapshot["request"]["question"] == response.input_snapshot["item"]
     assert session.get(LearningControl, 1).next_receipt_seq == 2
     assert stored.claims[0].claim_snapshot == job.input_snapshot["slots"][0]["claims"][0]["claim"]
     try:
@@ -213,7 +219,7 @@ from personal_learning_app.knowledge import parse_export
 from personal_learning_app.knowledge_eligibility import claim_eligibility
 from personal_learning_app.knowledge_imports import start_import, finish_import
 from personal_learning_app.knowledge_models import KnowledgeScope
-from personal_learning_app.learning_models import LearningControl, QuizGenerationJob
+from personal_learning_app.learning_models import GradingJob, LearningControl, QuizGenerationJob
 from personal_learning_app.quiz_storage import QuizStorageError, register_today_generation
 from personal_learning_app.settings import Settings
 settings = Settings()
@@ -225,6 +231,10 @@ with Session(database.engine) as session:
     epoch = session.get(LearningControl, 1).recovery_epoch
     job = session.get(QuizGenerationJob, UUID(int=5002))
     snapshot, backoff = job.input_snapshot, job.next_run_at
+    grading = session.get(GradingJob, UUID(int=6007))
+    assert grading.status == "BLOCKED_BY_RECOVERY" and grading.recovery_previous_status == "RUNNING"
+    assert grading.execution_token is grading.lease_expires_at is None
+    assert grading.recovery_epoch == epoch
 artifacts_before = helpers["database_state"](database.engine)
 with tempfile.TemporaryDirectory() as directory:
     path = Path(directory) / "replacement.token"
@@ -271,6 +281,7 @@ with tempfile.TemporaryDirectory() as directory:
     artifacts_after = helpers["database_state"](database.engine)
     for name in ("quiz_slots", "quiz_items", "quiz_item_claims", "responses"):
         assert artifacts_after[name] == artifacts_before[name]
+    assert artifacts_after["grading_jobs"] == artifacts_before["grading_jobs"]
 database.engine.dispose()
 """
 
