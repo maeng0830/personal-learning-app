@@ -85,6 +85,7 @@ def test_migration_is_explicit_preserves_existing_data_and_seeds_only_control(
     assert before["learning_control"] == [
         {
             "id": 1,
+            "next_receipt_seq": 1,
             "recovery_epoch": None,
             "recovery_required": False,
             "projection_rebuild_required": False,

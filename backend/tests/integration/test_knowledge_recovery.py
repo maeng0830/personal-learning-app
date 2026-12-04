@@ -40,6 +40,10 @@ from personal_learning_app.learning_models import (
     LearningControl,
     LearningUnit,
     QuizGenerationJob,
+    QuizItem,
+    QuizItemClaim,
+    QuizResponse,
+    QuizSlot,
 )
 from personal_learning_app.quiz import session_window
 from personal_learning_app.quiz_item_storage import ensure_generation_slots, store_generated_item
@@ -168,7 +172,7 @@ def seed_restore_data(engine):
         )
         session.flush()
         ensure_generation_slots(session, UUID(int=5002))
-        store_generated_item(
+        stored = store_generated_item(
             session,
             UUID(int=5002),
             1,
@@ -176,6 +180,102 @@ def seed_restore_data(engine):
             execution_token=UUID(int=5003),
             recovery_epoch=None,
         )
+        # 공개·수락이 끝난 전날 이력을 별도로 만들어 복원 시 원본/순번 보존을 검사합니다.
+        accepted = now - timedelta(days=1)
+        historical_plan = generation_plan(accepted, import_id=plan.slots[0].claims[0].import_id)
+        historical_day, historical_end = session_window(accepted)
+        session.add(
+            DailySession(
+                id=UUID(int=6001),
+                session_date=historical_day,
+                deadline_at=historical_end,
+                status="IN_PROGRESS",
+                generation_status="READY",
+                planned_count=1,
+                published_at=accepted - timedelta(seconds=1),
+            )
+        )
+        session.flush()
+        session.add(
+            QuizGenerationJob(
+                id=UUID(int=6002),
+                session_id=UUID(int=6001),
+                status="SUCCEEDED",
+                input_snapshot=historical_plan.model_dump(mode="json"),
+            )
+        )
+        session.flush()
+        session.add(
+            QuizSlot(
+                id=UUID(int=6003),
+                generation_job_id=UUID(int=6002),
+                slot_no=1,
+                unit_id=UUID(int=4001),
+                recipe_id=UUID(int=4002),
+                status="VALIDATED",
+                input_snapshot=historical_plan.slots[0].model_dump(mode="json"),
+            )
+        )
+        session.flush()
+        session.add(
+            QuizItem(
+                id=UUID(int=6004),
+                slot_id=UUID(int=6003),
+                format="MCQ",
+                version=1,
+                estimated_b=stored.item.estimated_b,
+                data=stored.item.data,
+                parameters_snapshot=stored.item.parameters_snapshot,
+            )
+        )
+        session.flush()
+        session.add_all(
+            [
+                QuizItemClaim(
+                    item_id=UUID(int=6004),
+                    vault_id=c.vault_id,
+                    claim_id=c.claim_id,
+                    import_id=c.import_id,
+                    content_hash=c.content_hash,
+                    verification_revision=c.verification_revision,
+                    claim_snapshot=c.claim_snapshot,
+                )
+                for c in stored.claims
+            ]
+        )
+        session.add(
+            QuizResponse(
+                id=UUID(int=6005),
+                item_id=UUID(int=6004),
+                submission_key=UUID(int=6006),
+                question_version=1,
+                confidence=4,
+                receipt_seq=1,
+                accepted_at=accepted,
+                answer={"format": "MCQ", "choice_id": "B"},
+                input_snapshot={
+                    "schema_version": 1,
+                    "slot": historical_plan.slots[0].model_dump(mode="json"),
+                    "item": stored.item.data,
+                    "item_estimated_b": stored.item.estimated_b,
+                    "parameters": stored.item.parameters_snapshot,
+                    "contribution_weight": 1,
+                    "claims": [
+                        dict(
+                            vault_id=c.vault_id,
+                            claim_id=c.claim_id,
+                            import_id=str(c.import_id),
+                            content_hash=c.content_hash,
+                            verification_revision=c.verification_revision,
+                            claim=c.claim_snapshot,
+                        )
+                        for c in stored.claims
+                    ],
+                },
+            )
+        )
+        session.get(LearningControl, 1).next_receipt_seq = 2
+        session.flush()
 
 
 def assert_prepared_preserves_data(before, after):

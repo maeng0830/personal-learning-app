@@ -55,7 +55,9 @@ from personal_learning_app.import_auth import require_import_token
 from personal_learning_app.knowledge_eligibility import claim_eligibility
 from personal_learning_app.learning import LearningUnitKey, RecipeKey
 from personal_learning_app.learning_storage import get_learning_unit, get_generation_recipe
-from personal_learning_app.learning_models import LearningControl, QuizGenerationJob, QuizItem
+from personal_learning_app.learning_models import (
+    LearningControl, QuizGenerationJob, QuizItem, QuizResponse,
+)
 from personal_learning_app.quiz_item_storage import get_generation_slots, get_quiz_item
 from personal_learning_app.quiz_storage import get_daily_generation
 from personal_learning_app.settings import Settings
@@ -108,6 +110,13 @@ with Session(database.engine) as session, session.begin():
     assert stored.item.parameters_snapshot == job.input_snapshot["parameters"]
     assert stored.item.estimated_b == job.input_snapshot["slots"][0]["item_estimated_b"]
     assert len(stored.claims) == 1
+    response = session.get(QuizResponse, UUID(int=6005))
+    assert response.item_id == UUID(int=6004) and response.receipt_seq == 1
+    assert response.submission_key == UUID(int=6006) and response.confidence == 4
+    assert response.answer == {"format": "MCQ", "choice_id": "B"}
+    assert response.input_snapshot["item"] == stored.item.data
+    assert response.input_snapshot["parameters"] == stored.item.parameters_snapshot
+    assert session.get(LearningControl, 1).next_receipt_seq == 2
     assert stored.claims[0].claim_snapshot == job.input_snapshot["slots"][0]["claims"][0]["claim"]
     try:
         require_import_token(session, "pla_import_" + "R" * 43, "knowledge")
@@ -260,7 +269,7 @@ with tempfile.TemporaryDirectory() as directory:
         else:
             raise AssertionError("FULL import must not resume generation")
     artifacts_after = helpers["database_state"](database.engine)
-    for name in ("quiz_slots", "quiz_items", "quiz_item_claims"):
+    for name in ("quiz_slots", "quiz_items", "quiz_item_claims", "responses"):
         assert artifacts_after[name] == artifacts_before[name]
 database.engine.dispose()
 """
