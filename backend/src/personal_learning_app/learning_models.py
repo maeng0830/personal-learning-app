@@ -84,6 +84,10 @@ class LearningControl(Base):
         CheckConstraint("id = 1", name="learning_control_singleton"),
         CheckConstraint("next_receipt_seq > 0", name="learning_control_receipt"),
         CheckConstraint(
+            "source_version >= published_source_version AND published_source_version >= 0",
+            name="learning_control_versions",
+        ),
+        CheckConstraint(
             "NOT recovery_required OR (recovery_epoch IS NOT NULL AND projection_rebuild_required)",
             name="learning_control_recovery",
         ),
@@ -91,6 +95,8 @@ class LearningControl(Base):
 
     id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
     next_receipt_seq: Mapped[int] = mapped_column(BigInteger, server_default=text("1"))
+    source_version: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    published_source_version: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     recovery_epoch: Mapped[UUID | None] = mapped_column(Uuid)
     recovery_required: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     projection_rebuild_required: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
@@ -410,5 +416,51 @@ class GradingOutcome(Base):
     reason: Mapped[str | None] = mapped_column(Text)
     feedback: Mapped[str] = mapped_column(Text)
     grading_version: Mapped[str] = mapped_column(Text)
+    data: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class LearningEvent(Base):
+    __tablename__ = "learning_events"
+    __table_args__ = (
+        UniqueConstraint("response_id", "event_type", name="learning_events_cause"),
+        UniqueConstraint("source_version", name="learning_events_version"),
+        CheckConstraint("event_type IN ('GRADED','EXCLUDED')", name="learning_events_type"),
+        CheckConstraint("source_version > 0 AND receipt_seq > 0", name="learning_events_positive"),
+        CheckConstraint(
+            "COALESCE(jsonb_typeof(data) = 'object' AND data -> 'schema_version' = '1'::jsonb "
+            "AND data -> 'event_type' = to_jsonb(event_type) "
+            "AND jsonb_typeof(data -> 'observation') = 'object' "
+            "AND data -> 'observation' -> 'response_id' = to_jsonb(response_id::text) "
+            "AND data -> 'observation' -> 'receipt_seq' = to_jsonb(receipt_seq) "
+            "AND data -> 'observation' -> 'valid' = to_jsonb(event_type = 'GRADED'), false)",
+            name="learning_events_snapshot",
+        ),
+        CheckConstraint(
+            "COALESCE(data -> 'observation' -> 'max_score' IN ('1'::jsonb,'3'::jsonb) AND "
+            "(data -> 'observation' -> 'score' IN ('0'::jsonb,'1'::jsonb,'2'::jsonb,'3'::jsonb) "
+            "OR (event_type = 'EXCLUDED' AND data -> 'observation' -> 'score' = 'null'::jsonb)) "
+            "AND (data -> 'observation' -> 'max_score' = '3'::jsonb OR "
+            "data -> 'observation' -> 'score' IN ('0'::jsonb,'1'::jsonb,'null'::jsonb)), false)",
+            name="learning_events_score",
+        ),
+        CheckConstraint(
+            "COALESCE((event_type = 'GRADED' AND data -> 'invalidation' = 'null'::jsonb) OR "
+            "(event_type = 'EXCLUDED' AND jsonb_typeof(data -> 'invalidation') = 'object' "
+            "AND jsonb_typeof(data -> 'invalidation' -> 'at') = 'string' "
+            "AND jsonb_typeof(data -> 'invalidation' -> 'reason') = 'string' "
+            "AND char_length(data -> 'invalidation' ->> 'reason') > 0), false)",
+            name="learning_events_invalidation",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    response_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("responses.id"))
+    outcome_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("grading_outcomes.id"))
+    source_version: Mapped[int] = mapped_column(BigInteger)
+    event_type: Mapped[str] = mapped_column(Text)
+    receipt_seq: Mapped[int] = mapped_column(BigInteger)
+    unit_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("learning_units.id"))
+    recipe_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("generation_recipes.id"))
     data: Mapped[dict] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

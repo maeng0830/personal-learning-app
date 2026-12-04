@@ -11,7 +11,7 @@ import pytest
 from knowledge_helpers import SCOPE, assert_error, document, encoded_export, publish
 from learning_llm_helpers import generated_item
 from quiz_helpers import generation_plan
-from sqlalchemy import event, func, select, text
+from sqlalchemy import MetaData, event, func, select, text
 from sqlalchemy.orm import Session
 from test_admin_cli import run_terminal
 
@@ -33,6 +33,7 @@ from personal_learning_app.knowledge_models import (
     KnowledgeImportTokenScope,
     KnowledgeScope,
 )
+from personal_learning_app.learning_event_storage import _record_learning_event
 from personal_learning_app.learning_models import (
     Base,
     DailySession,
@@ -65,18 +66,24 @@ CLAIM = "claim:demo:ready-only"
 SECRET = "pla_import_" + "R" * 43
 
 
-def database_state(engine):
+def database_state(engine, *, reflect=False):
     with engine.connect() as connection:
+        metadata = Base.metadata
+        if reflect:
+            metadata = MetaData()
+            metadata.reflect(connection, only=lambda name, _: name in Base.metadata.tables)
         return {
             name: [
                 dict(row)
                 for row in connection.execute(select(table).order_by(*table.primary_key)).mappings()
             ]
-            for name, table in Base.metadata.tables.items()
+            for name, table in metadata.tables.items()
         }
 
 
-def seed_restore_data(engine, *, include_grading=True, include_outcomes=False):
+def seed_restore_data(
+    engine, *, include_grading=True, include_outcomes=False, include_events=False
+):
     """가짜 지식·여러 동기화 상태·폐기 전후 토큰을 실제 백업 검증에서도 재사용합니다."""
     for key in ("knowledge", "disabled", "empty", "broken", "reading"):
         mapping = (
@@ -316,6 +323,7 @@ def seed_restore_data(engine, *, include_grading=True, include_outcomes=False):
                 )
             )
             session.flush()
+
         if include_outcomes:
             # 별도 과거 MCQ 결과와 미완료 주관식 작업을 함께 백업합니다.
             accepted = now - timedelta(days=2)
@@ -415,6 +423,13 @@ def seed_restore_data(engine, *, include_grading=True, include_outcomes=False):
                 )
             )
             session.flush()
+            if include_events:
+                _record_learning_event(
+                    session,
+                    session.get(QuizResponse, UUID(int=7005)),
+                    session.get(GradingOutcome, UUID(int=7007)),
+                    "GRADED",
+                )
 
 
 def assert_prepared_preserves_data(before, after):

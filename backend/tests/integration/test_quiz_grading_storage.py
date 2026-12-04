@@ -397,19 +397,14 @@ class TestSubjectiveGradingStorage:
 
 
 def test_migration_preserves_existing_response_history(database_engine, migration_command):
-    subprocess.run(
-        migration_command[:-1] + ["0009_quiz_responses"], check=True, capture_output=True
-    )
+    subprocess.run(migration_command, check=True, capture_output=True)
     seed_restore_data(database_engine, include_grading=False)
-    with database_engine.connect() as connection:
-        existing = {
-            name: [
-                dict(row)
-                for row in connection.execute(select(table).order_by(*table.primary_key)).mappings()
-            ]
-            for name, table in Base.metadata.tables.items()
-            if name not in {"grading_jobs", "grading_outcomes"}
-        }
+    subprocess.run(
+        migration_command[:-2] + ["downgrade", "0009_quiz_responses"],
+        check=True,
+        capture_output=True,
+    )
+    existing = database_state(database_engine, reflect=True)
     for _ in range(2):
         subprocess.run(migration_command, check=True, capture_output=True)
     with database_engine.connect() as connection:
@@ -417,7 +412,8 @@ def test_migration_preserves_existing_response_history(database_engine, migratio
         assert connection.scalar(select(LearningControl.next_receipt_seq)) == 2
         assert connection.scalar(select(func.count()).select_from(GradingJob)) == 0
     before = database_state(database_engine)
-    assert before == existing | {"grading_jobs": [], "grading_outcomes": []}
+    existing["learning_control"][0].update(source_version=0, published_source_version=0)
+    assert before == existing | {"grading_jobs": [], "grading_outcomes": [], "learning_events": []}
     subprocess.run(
         migration_command[:-2] + ["downgrade", "0009_quiz_responses"],
         check=True,

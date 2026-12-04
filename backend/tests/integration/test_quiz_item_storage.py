@@ -121,7 +121,12 @@ def existing_generation_state(engine):
                         *[
                             column
                             for column in Base.metadata.tables[name].c
-                            if column.name != "next_receipt_seq"
+                            if column.name
+                            not in {
+                                "next_receipt_seq",
+                                "source_version",
+                                "published_source_version",
+                            }
                         ]
                     )
                 ).mappings()
