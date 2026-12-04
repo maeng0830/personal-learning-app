@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from personal_learning_app.db import require_transaction
 from personal_learning_app.learning_models import (
     DailySession,
+    GradingJob,
     LearningControl,
     QuizGenerationJob,
     QuizItem,
@@ -59,6 +60,7 @@ def _require_flushed_quiz_state(session: Session) -> None:
                 QuizItem,
                 QuizItemClaim,
                 QuizResponse,
+                GradingJob,
             ),
         )
         and session.is_modified(row, include_collections=False)

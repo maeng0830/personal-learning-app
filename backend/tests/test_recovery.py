@@ -17,7 +17,12 @@ def terminal(monkeypatch):
         monkeypatch.setattr(recovery, "load_settings", Mock())
         monkeypatch.setattr(recovery, "Database", Mock(return_value=database))
         prepare = Mock(
-            return_value={"revoked_tokens": 2, "blocked_scopes": 3, "blocked_generation_jobs": 1}
+            return_value={
+                "revoked_tokens": 2,
+                "blocked_scopes": 3,
+                "blocked_generation_jobs": 1,
+                "blocked_grading_jobs": 1,
+            }
         )
         monkeypatch.setattr(recovery, "prepare_restore", prepare)
         return database, prepare
@@ -88,4 +93,13 @@ def test_database_failure_never_reports_success(terminal, monkeypatch, capsys):
     output = capsys.readouterr()
     assert "복원 준비 완료" not in output.out
     assert "앱을 시작하지 말고" in output.err and "private SQL/token" not in output.err
+    database.engine.dispose.assert_called_once()
+
+
+def test_success_reports_both_job_counts(terminal, monkeypatch, capsys):
+    database, prepare = terminal()
+    monkeypatch.setattr("builtins.input", lambda _: "RESTORE")
+    assert recovery.main(["prepare-restore"]) == 0
+    prepare.assert_called_once_with(database.engine)
+    assert "생성 작업 1개·채점 작업 1개 보류" in capsys.readouterr().out
     database.engine.dispose.assert_called_once()
