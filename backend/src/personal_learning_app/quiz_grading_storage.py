@@ -40,10 +40,24 @@ def get_grading_job(session: Session, response_id: UUID) -> GradingJob | None:
         )
 
 
+def _response_grading_context(response: QuizResponse) -> dict:
+    snapshot = response.input_snapshot
+    return dict(
+        item_id=str(response.item_id),
+        response_id=str(response.id),
+        unit=snapshot["slot"]["unit"],
+        question=snapshot["item"],
+        answer=response.answer["text"],
+        claims=[
+            dict(vault_id=c["vault_id"], import_id=c["import_id"], claim=c["claim"])
+            for c in snapshot["claims"]
+        ],
+    )
+
+
 def _new_plan(
     response: QuizResponse, execution_backend: str | None, prompt_version: str | None
 ) -> GradingPlan:
-    snapshot = response.input_snapshot
     try:
         value = {
             "schema_version": 1,
@@ -53,15 +67,7 @@ def _new_plan(
                 "purpose": "SUBJECTIVE_GRADING",
                 "request_id": str(uuid4()),
                 "prompt_version": prompt_version,
-                "item_id": str(response.item_id),
-                "response_id": str(response.id),
-                "unit": snapshot["slot"]["unit"],
-                "question": snapshot["item"],
-                "answer": response.answer["text"],
-                "claims": [
-                    dict(vault_id=c["vault_id"], import_id=c["import_id"], claim=c["claim"])
-                    for c in snapshot["claims"]
-                ],
+                **_response_grading_context(response),
             },
         }
         return GradingPlan.model_validate_json(json.dumps(value))

@@ -408,7 +408,7 @@ def test_migration_preserves_existing_response_history(database_engine, migratio
                 for row in connection.execute(select(table).order_by(*table.primary_key)).mappings()
             ]
             for name, table in Base.metadata.tables.items()
-            if name != "grading_jobs"
+            if name not in {"grading_jobs", "grading_outcomes"}
         }
     for _ in range(2):
         subprocess.run(migration_command, check=True, capture_output=True)
@@ -417,7 +417,7 @@ def test_migration_preserves_existing_response_history(database_engine, migratio
         assert connection.scalar(select(LearningControl.next_receipt_seq)) == 2
         assert connection.scalar(select(func.count()).select_from(GradingJob)) == 0
     before = database_state(database_engine)
-    assert before == existing | {"grading_jobs": []}
+    assert before == existing | {"grading_jobs": [], "grading_outcomes": []}
     subprocess.run(
         migration_command[:-2] + ["downgrade", "0009_quiz_responses"],
         check=True,

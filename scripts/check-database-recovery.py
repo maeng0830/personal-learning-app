@@ -33,7 +33,7 @@ database = Database(settings)
 initialize_admin(database.engine, "recovery-test-original-password")
 sys.path[:0] = ["tests", "tests/integration"]
 helpers = runpy.run_path("tests/integration/test_knowledge_recovery.py")
-helpers["seed_restore_data"](database.engine)
+helpers["seed_restore_data"](database.engine, include_outcomes=True)
 with database.engine.begin() as connection:
     connection.execute(text(
         "CREATE TABLE recovery_sentinel (id bigserial PRIMARY KEY, value jsonb, content bytea)"
@@ -56,7 +56,7 @@ from personal_learning_app.knowledge_eligibility import claim_eligibility
 from personal_learning_app.learning import LearningUnitKey, RecipeKey
 from personal_learning_app.learning_storage import get_learning_unit, get_generation_recipe
 from personal_learning_app.learning_models import (
-    GradingJob, LearningControl, QuizGenerationJob, QuizItem, QuizResponse,
+    GradingJob, GradingOutcome, LearningControl, QuizGenerationJob, QuizItem, QuizResponse,
 )
 from personal_learning_app.quiz_item_storage import get_generation_slots, get_quiz_item
 from personal_learning_app.quiz_storage import get_daily_generation
@@ -111,7 +111,7 @@ with Session(database.engine) as session, session.begin():
     assert stored.item.estimated_b == job.input_snapshot["slots"][0]["item_estimated_b"]
     assert len(stored.claims) == 1
     response = session.get(QuizResponse, UUID(int=6005))
-    assert response.item_id == UUID(int=6004) and response.receipt_seq == 1
+    assert response.item_id == UUID(int=6004) and response.receipt_seq == 2
     assert response.submission_key == UUID(int=6006) and response.confidence == 4
     assert response.answer == {"format": "SUBJECTIVE", "text": "개발용 가상 학습자 답변입니다."}
     assert response.input_snapshot["item"] == session.get(QuizItem, UUID(int=6004)).data
@@ -122,7 +122,14 @@ with Session(database.engine) as session, session.begin():
     assert grading.input_snapshot["request"]["response_id"] == str(response.id)
     assert grading.input_snapshot["request"]["answer"] == response.answer["text"]
     assert grading.input_snapshot["request"]["question"] == response.input_snapshot["item"]
-    assert session.get(LearningControl, 1).next_receipt_seq == 2
+    assert session.get(LearningControl, 1).next_receipt_seq == 3
+    outcome = session.get(GradingOutcome, UUID(int=7007))
+    assert outcome.response_id == UUID(int=7005) and outcome.status == "GRADED"
+    assert outcome.score == 0 and outcome.max_score == 1 and outcome.reason is None
+    assert outcome.grading_version == "mcq-v1"
+    assert outcome.feedback == session.get(QuizItem, UUID(int=7004)).data["explanation"]
+    assert outcome.data["result"] == {"choice_id": "B", "correct_choice_id": "A"}
+    assert session.get(QuizResponse, UUID(int=7005)).receipt_seq == 1
     assert stored.claims[0].claim_snapshot == job.input_snapshot["slots"][0]["claims"][0]["claim"]
     try:
         require_import_token(session, "pla_import_" + "R" * 43, "knowledge")
@@ -282,6 +289,7 @@ with tempfile.TemporaryDirectory() as directory:
     for name in ("quiz_slots", "quiz_items", "quiz_item_claims", "responses"):
         assert artifacts_after[name] == artifacts_before[name]
     assert artifacts_after["grading_jobs"] == artifacts_before["grading_jobs"]
+    assert artifacts_after["grading_outcomes"] == artifacts_before["grading_outcomes"]
 database.engine.dispose()
 """
 

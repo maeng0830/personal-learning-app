@@ -2,7 +2,7 @@
 
 이 문서는 검증된 지식을 **오늘의 문제 → 답변 저장 → 채점 → 숙련도·복습 일정 → 다음 출제**로 연결하는 4단계 설계 초안입니다. [아키텍처](../architecture.md)의 학습·인증·실행·비용 정책을 데이터, 상태 전이, API와 트랜잭션으로 구체화합니다. [지식 가져오기 설계](knowledge-sync.md)의 identity·불변 버전·출제 게이트를 재사용합니다.
 
-**기준일: 2026-12-04. 상태: 주요 정책 확정·순수 학습 계산·LLM 계약/대역과 학습 identity·세션/생성 작업·슬롯/비공개 문항/근거·답변 원본·주관식 채점 작업 등록/복원 보류 구현입니다.** 아래 8.4의 계산 코드, 2.1의 요청·출력 검증 및 개발·테스트 대역, 3.3의 Learning Unit·Recipe 저장, 3.4의 날짜별 세션·생성 작업 등록/조회와 복원 보류, 3.5의 슬롯·비공개 문항·전체 근거와 3.6의 답변 원본·접수 순번과 3.7의 주관식 채점 작업 등록/복원 보류를 구현했습니다. 채점 결과·학습 이벤트 DB, 퀴즈 API·작업 실행기·UI는 아직 미구현이며 아래 전체 흐름은 후속 구현을 포함합니다. 1~3단계에서 검증한 인증·지식 API와 구분합니다.
+**기준일: 2026-12-05. 상태: 주요 정책 확정·순수 학습 계산·LLM 계약/대역과 학습 identity·세션/생성 작업·슬롯/비공개 문항/근거·답변 원본·주관식 채점 작업 등록/복원 보류·불변 채점 결과 저장 구현입니다.** 아래 8.4의 계산 코드, 2.1의 요청·출력 검증 및 개발·테스트 대역, 3.3의 Learning Unit·Recipe 저장, 3.4의 날짜별 세션·생성 작업 등록/조회와 복원 보류, 3.5의 슬롯·비공개 문항·전체 근거와 3.6의 답변 원본·접수 순번과 3.7의 주관식 채점 작업 등록/복원 보류와 3.8의 불변 채점 결과 저장을 구현했습니다. 학습 이벤트 DB, 퀴즈 API·작업 실행기·UI는 아직 미구현이며 아래 전체 흐름은 후속 구현을 포함합니다. 1~3단계에서 검증한 인증·지식 API와 구분합니다.
 
 전체 흐름은 다음과 같습니다.
 
@@ -185,7 +185,7 @@ migration은 세션/작업을 seed하지 않고 기술용 전역 행 하나만 `
 
 ### 3.6 답변 원본·접수 순번 저장의 구현 계약
 
-4-C-4는 공개된 문항에 대한 답변 원본과 당시 학습 입력을 보존하는 **내부 저장 단계**입니다. `0009_quiz_responses`가 빈 `responses` 테이블과 `learning_control.next_receipt_seq`를 추가합니다. 원본 저장 함수 자체는 채점·학습 효과·HTTP/UI를 연결하지 않습니다. 주관식 답변/job의 원자적 등록은 3.7의 통합 함수를 추가했으며, MCQ 결과/이벤트와 공개 제출 서비스는 후속 연결입니다.
+4-C-4는 공개된 문항에 대한 답변 원본과 당시 학습 입력을 보존하는 **내부 저장 단계**입니다. `0009_quiz_responses`가 빈 `responses` 테이블과 `learning_control.next_receipt_seq`를 추가합니다. 원본 저장 함수 자체는 채점·학습 효과·HTTP/UI를 연결하지 않습니다. 주관식 답변/job의 원자적 등록은 3.7의 통합 함수를 추가했으며, MCQ 답변/결과의 원자적 저장은 3.8에서 확장하며 학습 이벤트·공개 제출 서비스는 후속 연결입니다.
 
 - `responses`는 UUID, 문항 FK/UNIQUE, 제출 키 UNIQUE, 문항 version, 확신도, 접수 순번 UNIQUE, DB 접수 시각, 정규화 답변과 원래 입력 JSON을 저장합니다. 원본을 변경·삭제하는 함수는 제공하지 않습니다. FK는 CASCADE 삭제를 사용하지 않습니다.
 - 내부 `AnswerSubmission`은 제출 키 UUID·문항 version=1·확신도 정수 1~4와 형식별 답변을 검증합니다. bool/문자열 숫자·불필요한 필드를 거부합니다. 내부 답변에는 MCQ/SUBJECTIVE discriminator가 있으며 HTTP 서비스는 저장 문항 형식으로 이를 구성해야 합니다. MCQ는 실제 보기 ID여야 하고 주관식은 앞뒤 공백을 제거한 비어 있지 않은 최대 4,000자·UTF-8 16 KiB입니다. NUL·잘못된 UTF-8을 거부합니다. 원본 모델 객체도 다시 검증해 우회 생성된 필드를 수락하지 않습니다.
@@ -198,7 +198,7 @@ migration은 세션/작업을 seed하지 않고 기술용 전역 행 하나만 `
 
 ### 3.7 주관식 답변·채점 작업 등록과 복원 보류의 구현 계약
 
-4-C-5는 주관식 원본 답변과 그 답변을 채점할 작업의 영속화를 하나의 트랜잭션으로 묶습니다. `0010_grading_jobs`가 빈 `grading_jobs` 테이블을 추가하며 기존 답변에 작업을 자동 seed하지 않습니다. 기존 답변 저장 함수와 `SubjectiveGradingRequest`를 재사용합니다. **실제 실행기·외부 호출·비용/시도 기록·채점 결과·학습 이벤트·HTTP 제출은 후속 범위**입니다.
+4-C-5는 주관식 원본 답변과 그 답변을 채점할 작업의 영속화를 하나의 트랜잭션으로 묶습니다. `0010_grading_jobs`가 빈 `grading_jobs` 테이블을 추가하며 기존 답변에 작업을 자동 seed하지 않습니다. 기존 답변 저장 함수와 `SubjectiveGradingRequest`를 재사용합니다. **채점 결과 저장은 3.8에서 확장하며 실제 실행기·외부 호출·비용/시도 기록·학습 이벤트·HTTP 제출은 후속 범위**입니다.
 
 - `grading_jobs`는 UUID, 응답 FK/UNIQUE, 상태, 불변 요청 snapshot, 실행 token/lease, 다음 실행 시각, 복구 epoch/이전 상태와 생성 시각을 저장합니다. 상태는 QUEUED/RUNNING/RETRY_WAIT/BLOCKED_BY_RECOVERY/SUCCEEDED/FAILED/CANCELLED입니다. RUNNING에만 token과 lease가 함께 있어야 하고, 복원 보류에는 epoch와 QUEUED/RUNNING/RETRY_WAIT 중 이전 상태가 필요합니다. 예산 부족은 후속 결과의 SKIPPED_BUDGET로 마감하며 이 작업에 BLOCKED_BY_BUDGET 상태를 추가하지 않습니다. FK는 CASCADE 삭제를 사용하지 않습니다.
 - `GradingPlan`은 `schema_version=1`, 명시적인 `execution_backend=SCRIPTED`와 기존 `SubjectiveGradingRequest`를 포함하는 strict·불변 JSON 계약입니다. envelope와 요청 모두 UTF-8 1 MiB 상한을 적용합니다. 서버가 최초 등록 시 논리 request UUID를 한 번 부여하고, 응답 ID·문항 ID·프롬프트 version·원래 질문/rubric·학습 단위·인용하지 않은 입력까지 포함한 전체 Claim·정규화 답변을 고정합니다. 현재 문항이나 최신 Wiki·설정으로 입력을 다시 만들지 않습니다. 운영 제공자/가격/통신 설정과 실제 호출 이력은 후속 서비스에서 확장하며 대역을 운영 fallback으로 사용하지 않습니다.
@@ -210,6 +210,22 @@ migration은 세션/작업을 seed하지 않고 기술용 전역 행 하나만 `
 `prepare-restore`는 기존 전역 복원 보류와 생성 작업 처리에 이어 같은 트랜잭션에서 미완료 채점 작업을 BLOCKED_BY_RECOVERY로 전환합니다. 최초 이전 상태와 요청·ID·논리 request ID·backoff는 보존하고 token/lease는 지우며 전역 epoch를 적용합니다. 반복 실행은 같은 epoch/이전 상태를 유지하고 새로 보류한 수만 반환합니다. SUCCEEDED/FAILED/CANCELLED 작업과 원본 답변은 보존합니다. 내부 `prepare_grading_restore`는 같은 루트 트랜잭션에서 전역 보류를 먼저 설정한 호출자만 사용합니다. CLI 결과에 `blocked_grading_jobs`와 채점 작업 보류 수를 추가했습니다. 새 FULL·앱 기동은 채점 작업을 재개하지 않습니다.
 
 이 함수 역시 **현재 지식 게이트·인증/Origin/CSRF를 대신하지 않습니다.** 후속 제출 서비스는 관련 Vault/scope 선행 잠금과 현재 Claim/hash/차단 상태, commit 직전 인증·날짜 검사를 결합해야 합니다. 실제 채점은 그 commit 뒤에만 시작합니다. 이후 날짜가 지났다는 이유만으로 이미 수락된 작업을 만료시키지 않으며, 실행/결과 반영의 영구 무효화·token/lease/epoch 검사와 최종 미채점은 실행기·결과 저장 단계에서 연결합니다.
+
+### 3.8 불변 채점 결과 저장의 구현 계약
+
+4-C-6은 원래 답변에 대한 판정 결과를 보존하고 같은 실행의 재전송·늦은 결과를 구분하는 내부 저장 단계입니다. `0011_grading_outcomes`는 빈 결과 테이블만 추가하며 기존 답변을 자동 채점하지 않습니다. [quiz_outcome_storage.py](../../backend/src/personal_learning_app/quiz_outcome_storage.py)의 함수는 명시적 루트 `Session.begin()`을 요구합니다. **학습 이벤트·replay·세션 완료 전이·실행기·유료 호출·공개 제출 API/UI는 아직 연결하지 않습니다.**
+
+- `grading_outcomes`는 UUID, 응답 FK/UNIQUE, 상태·점수/최대 점수·사유·feedback·채점 version·결과 JSON·생성 시각을 저장합니다. FK는 CASCADE 삭제를 사용하지 않습니다. `mcq-v1`은 최대 1점, `subjective-grading-v1`은 최대 3점입니다. GRADED만 범위 안의 정수 점수와 NULL 사유를 가지며 UNCERTAIN/FAILED/SKIPPED_BUDGET/INVALIDATED는 점수 NULL과 사유를 요구합니다. 미채점과 실제 0점을 구분합니다.
+- `store_mcq_response(session, item_id, value)`는 기존 원본 저장의 공개·당일·문항 유효성·제출 키 검사를 재사용합니다. 답변·접수 순번과 **수락 당시 snapshot의 정답/해설**에 따른 0/1점 결과를 같은 트랜잭션에 저장합니다. confidence는 정답 판정에 영향을 주지 않습니다. MCQ에는 채점 job·외부 호출을 만들지 않습니다. 결과 삽입 후 날짜가 바뀌면 원본/순번까지 rollback합니다.
+- 같은 MCQ 제출의 재전송은 기존 답변과 결과를 반환하고 현재 설정·문항 무효화·복원 보류로 과거 결과를 재작성하지 않습니다. 기존 원본에 결과가 없으면 `GRADING_RESULT_MISSING`으로 거부합니다. 원본만 저장된 과거 행을 자동 보완하거나 재채점하지 않습니다.
+- `store_subjective_outcome(session, response_id, result, execution_token=..., recovery_epoch=...)`는 원래 `GradingPlan`과 답변의 질문/rubric·전체 Claim·단위·정규화 답변이 일치하는지 확인합니다. 기존 LLM 계약의 결과 검증을 재사용해 원본 rubric 항목/배점/합계와 점수·불확실 사유를 다시 검사하며, 이미 생성된 모델 객체도 검증을 우회하지 못합니다. 결과 JSON에 평가 항목·feedback·오류 주장·보고된 토큰 사용량과 job/request ID·수락한 token/epoch를 보존합니다. 토큰 사용량은 비용 예약/시도 원장의 대체물이 아닙니다.
+- 최초 주관식 결과는 전역 복구 행→세션→채점 job→문항/답변을 잠그고, 전역 복원 보류 없음·문항 미무효화·RUNNING·현재 token·유효 lease·일치 epoch를 요구합니다. 결과 삽입 뒤 같은 경계를 다시 확인하고 작업 종료 UPDATE 뒤에도 lease 만료를 검사합니다. GRADED/UNCERTAIN 결과와 job SUCCEEDED를 원자적으로 저장하고 token/lease를 비웁니다. 점수 확정 전 날짜가 지났다는 이유로 이미 수락된 답변을 만료시키지 않습니다.
+- 이미 저장한 결과는 수락 당시 token/epoch와 전체 정규화 내용이 같은 재전송에만 그대로 반환합니다. 이 읽기 확인은 작업 종료·lease 만료·후속 무효화·복원 준비 후에도 가능하지만 새 실행을 승인하지 않습니다. 다른 실행은 `EXECUTION_REPLACED`, 같은 실행의 상충 결과는 `GRADING_RESULT_CONFLICT`로 거부합니다. 결과를 바꾸거나 학습 효과를 중복 생성하지 않습니다.
+- `store_ungraded_outcome(..., reason, execution_token=..., recovery_epoch=...)`는 같은 실행 경계에서 최종 미채점을 저장합니다. BUDGET_UNAVAILABLE은 SKIPPED_BUDGET/job CANCELLED, ATTEMPTS_EXHAUSTED/INVALID_OUTPUT/PERMANENT_ERROR/NOT_CONFIGURED는 FAILED/job FAILED이며 모두 점수 NULL입니다. 이 함수는 재시도 가능한 중간 실패를 판정하지 않으므로 후속 실행기가 시도/비용 정책에 따라 최종성부터 결정해야 합니다. 자동 재채점·작업 부활은 하지 않습니다.
+- `record_invalidated_outcome(session, response_id)`는 같은 트랜잭션에서 이미 영구 무효화한 문항만 처리합니다. 기존 결과는 점수/feedback/상태를 그대로 보존합니다. 결과가 없으면 INVALIDATED·점수 NULL로 기록하고 미완료 채점 job을 취소하며 token/lease를 해제합니다. 최종 job만 있고 결과가 없는 불일치는 자동 보완하지 않습니다. import가 이 함수를 직접 호출하는 연결·현재 합계에서의 제외·EXCLUDED 학습 이벤트는 후속 단계입니다.
+- `get_grading_outcome(session, response_id)`는 한 SELECT만 수행하고 없으면 None입니다. autoflush·외부 호출·새 job/결과를 만들지 않으며, 미저장 결과 변경은 기존 퀴즈 보호 검사로 거부합니다. 결과 객체에는 정답과 비공개 채점 입력이 있으므로 브라우저 DTO로 직접 직렬화하지 않습니다.
+
+함수는 내부 commit을 하지 않으며 호출자는 모든 오류에서 루트 트랜잭션을 rollback해야 합니다. 결과의 불변성은 내부 저장 함수의 계약으로 보장하며 결과 수정/삭제 경로를 제공하지 않습니다. 백업·격리 복원·복원 준비·새 FULL에서도 확정 결과는 보존합니다. 공개 제출을 열기 전에는 현재 지식 게이트와 인증/Origin/CSRF, import 무효화와 학습 이벤트 등록을 같은 업무 트랜잭션에 연결해야 하며 이 저장 성공만으로 학습 계산 반영을 완료했다고 간주하지 않습니다.
 
 ## 4. 날짜·생성·풀이 상태
 
@@ -593,7 +609,7 @@ API의 commit 직전에는 인증·현재 날짜·문항 상태를 다시 검사
 
 ## 12. 구현 PR 순서와 검증
 
-각 PR은 문서·코드·의미 있는 검증을 함께 포함합니다. 아래는 검토 크기에 따라 나눈 작업 단위입니다. 4-B의 순수 계산·LLM 계약/대역, 4-C-1의 학습 identity 저장과 4-C-2의 세션/생성 작업 저장과 4-C-3의 슬롯·비공개 문항·근거, 4-C-4의 답변 원본·접수 순번, 4-C-5의 주관식 채점 작업 등록/복원 보류를 구현했으며 이 완료를 학습 루프 전체 완료로 취급하지 않습니다.
+각 PR은 문서·코드·의미 있는 검증을 함께 포함합니다. 아래는 검토 크기에 따라 나눈 작업 단위입니다. 4-B의 순수 계산·LLM 계약/대역, 4-C-1의 학습 identity 저장과 4-C-2의 세션/생성 작업 저장과 4-C-3의 슬롯·비공개 문항·근거, 4-C-4의 답변 원본·접수 순번, 4-C-5의 주관식 채점 작업 등록/복원 보류와 4-C-6의 불변 채점 결과 저장을 구현했으며 이 완료를 학습 루프 전체 완료로 취급하지 않습니다.
 
 | 순서 | 목적·산출물 | 핵심 검증 |
 |---|---|---|
@@ -605,7 +621,8 @@ API의 commit 직전에는 인증·현재 날짜·문항 상태를 다시 검사
 | 4-C-3 | 고정 슬롯·비공개 문항·전체 Claim DB 저장과 최소 내부 함수 | 출처/원본 보존·동시 저장·실행 경계·rollback·import/복원 보존 |
 | 4-C-4 | 답변 원본·확신도·접수 순번 DB와 내부 등록/조회 | 멱등 제출·당시 입력 보존·접수 순번 경쟁/rollback·복원 보존 |
 | 4-C-5 | 주관식 답변·채점 작업 원자적 등록과 복원 보류 | 요청/원본 보존·멱등 등록·rollback·미완료/최종 작업 복원 |
-| 4-C 후속 | 채점 결과·학습 이벤트 모델과 최소 내부 함수 | 결과/이벤트 원자성·미채점 보존·원본/효과 중복 방지 |
+| 4-C-6 | 불변 채점 결과 DB와 MCQ 답변/결과·주관식 결과/작업 종료 저장 | 미채점 NULL·결과 충돌·실행 소유권·rollback·무효화/복원 보존 |
+| 4-C 후속 | 학습 이벤트 모델과 최소 내부 함수 | 결과/이벤트 원자성·효과 중복 방지·접수 순서 입력 보존 |
 | 4-D | 영속 실행기·생성 서비스와 Today GET/POST | 세션/job 유일성·job 없음 복구·두 탭·조회 무변경·lease 회수·부분/0문항·대역 생성과 공개 |
 | 4-E | 제출·MCQ/주관식 처리·replay 게시와 import 의존성 연결 | 멱등 제출·원본 우선 저장·미채점·지연 순서·무효화·source version 경쟁·늦은 결과 거부 |
 | 4-F | 퀴즈·결과·이력·학습 현황 UI | 실제 Chromium 풀이/새로고침·정답 비노출·실제 진입만 POST·오류/접근성·두 탭 |
