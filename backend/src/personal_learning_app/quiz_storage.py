@@ -15,6 +15,7 @@ from personal_learning_app.learning_models import (
     QuizGenerationJob,
     QuizItem,
     QuizItemClaim,
+    QuizResponse,
     QuizSlot,
 )
 from personal_learning_app.quiz import GenerationPlan, session_window
@@ -50,7 +51,15 @@ def _require_flushed_quiz_state(session: Session) -> None:
     if any(
         isinstance(
             row,
-            (LearningControl, DailySession, QuizGenerationJob, QuizSlot, QuizItem, QuizItemClaim),
+            (
+                LearningControl,
+                DailySession,
+                QuizGenerationJob,
+                QuizSlot,
+                QuizItem,
+                QuizItemClaim,
+                QuizResponse,
+            ),
         )
         and session.is_modified(row, include_collections=False)
         for row in session.dirty

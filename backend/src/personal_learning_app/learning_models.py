@@ -82,6 +82,7 @@ class LearningControl(Base):
     __tablename__ = "learning_control"
     __table_args__ = (
         CheckConstraint("id = 1", name="learning_control_singleton"),
+        CheckConstraint("next_receipt_seq > 0", name="learning_control_receipt"),
         CheckConstraint(
             "NOT recovery_required OR (recovery_epoch IS NOT NULL AND projection_rebuild_required)",
             name="learning_control_recovery",
@@ -89,6 +90,7 @@ class LearningControl(Base):
     )
 
     id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    next_receipt_seq: Mapped[int] = mapped_column(BigInteger, server_default=text("1"))
     recovery_epoch: Mapped[UUID | None] = mapped_column(Uuid)
     recovery_required: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     projection_rebuild_required: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
@@ -283,3 +285,37 @@ class QuizItemClaim(Base):
     content_hash: Mapped[str] = mapped_column(Text)
     verification_revision: Mapped[int] = mapped_column(BigInteger)
     claim_snapshot: Mapped[dict] = mapped_column(JSONB)
+
+
+class QuizResponse(Base):
+    __tablename__ = "responses"
+    __table_args__ = (
+        UniqueConstraint("item_id", name="responses_item"),
+        UniqueConstraint("submission_key", name="responses_submission"),
+        UniqueConstraint("receipt_seq", name="responses_receipt"),
+        CheckConstraint("question_version = 1", name="responses_version"),
+        CheckConstraint("confidence BETWEEN 1 AND 4", name="responses_confidence"),
+        CheckConstraint("receipt_seq > 0", name="responses_positive_receipt"),
+        CheckConstraint(
+            "COALESCE(jsonb_typeof(answer) = 'object' AND ((answer -> 'format' = '\"MCQ\"'::jsonb "
+            "AND answer ? 'choice_id' AND jsonb_typeof(answer -> 'choice_id') = 'string') OR "
+            "(answer -> 'format' = '\"SUBJECTIVE\"'::jsonb AND answer ? 'text' "
+            "AND jsonb_typeof(answer -> 'text') = 'string')) AND answer ? 'format', false)",
+            name="responses_answer",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(input_snapshot) = 'object' AND input_snapshot ? 'schema_version' "
+            "AND input_snapshot -> 'schema_version' = '1'::jsonb",
+            name="responses_snapshot",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    item_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("quiz_items.id"))
+    submission_key: Mapped[UUID] = mapped_column(Uuid)
+    question_version: Mapped[int] = mapped_column(Integer)
+    confidence: Mapped[int] = mapped_column(Integer)
+    receipt_seq: Mapped[int] = mapped_column(BigInteger)
+    accepted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    answer: Mapped[dict] = mapped_column(JSONB)
+    input_snapshot: Mapped[dict] = mapped_column(JSONB)

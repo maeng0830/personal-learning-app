@@ -116,7 +116,15 @@ def existing_generation_state(engine):
         return {
             name: [
                 dict(row)
-                for row in connection.execute(select(Base.metadata.tables[name])).mappings()
+                for row in connection.execute(
+                    select(
+                        *[
+                            column
+                            for column in Base.metadata.tables[name].c
+                            if column.name != "next_receipt_seq"
+                        ]
+                    )
+                ).mappings()
             ]
             for name in ("learning_control", "daily_sessions", "quiz_generation_jobs")
         }
@@ -129,22 +137,29 @@ def test_migration_matches_metadata_and_preserves_existing_job(database_engine, 
     with Session(database_engine) as session:
         now = session.scalar(select(func.clock_timestamp())).astimezone(UTC)
     token = uuid4()
-    with Session(database_engine) as session, session.begin():
-        registered = register_today_generation(session, generation_plan(now))
-        session.execute(
-            update(QuizGenerationJob)
-            .where(QuizGenerationJob.id == registered.job.id)
-            .values(
+    daily_id = uuid4()
+    day, deadline = session_window(now)
+    # 과거 스키마 fixture는 최신 저장 함수·추가된 전역 열에 의존하지 않습니다.
+    with database_engine.begin() as connection:
+        connection.execute(
+            insert(DailySession).values(
+                id=daily_id,
+                session_date=day,
+                deadline_at=deadline,
+                generation_status="RUNNING",
+                planned_count=1,
+            )
+        )
+        connection.execute(
+            insert(QuizGenerationJob).values(
+                id=uuid4(),
+                session_id=daily_id,
                 status="RUNNING",
                 execution_token=token,
                 lease_expires_at=now + timedelta(minutes=5),
                 recovery_epoch=uuid4(),
+                input_snapshot=generation_plan(now).model_dump(mode="json"),
             )
-        )
-        session.execute(
-            update(DailySession)
-            .where(DailySession.id == registered.session.id)
-            .values(generation_status="RUNNING")
         )
     with database_engine.begin() as connection:
         connection.execute(text("UPDATE learning_control SET projection_rebuild_required=true"))
