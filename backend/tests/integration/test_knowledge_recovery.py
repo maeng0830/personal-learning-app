@@ -38,6 +38,7 @@ from personal_learning_app.learning_models import (
     DailySession,
     GenerationRecipe,
     GradingJob,
+    GradingOutcome,
     LearningControl,
     LearningUnit,
     QuizGenerationJob,
@@ -49,6 +50,7 @@ from personal_learning_app.learning_models import (
 from personal_learning_app.quiz import session_window
 from personal_learning_app.quiz_grading_storage import _new_plan
 from personal_learning_app.quiz_item_storage import ensure_generation_slots, store_generated_item
+from personal_learning_app.quiz_outcome_storage import _outcome_values
 from personal_learning_app.quiz_storage import (
     QuizStorageError,
     get_daily_generation,
@@ -74,7 +76,7 @@ def database_state(engine):
         }
 
 
-def seed_restore_data(engine, *, include_grading=True):
+def seed_restore_data(engine, *, include_grading=True, include_outcomes=False):
     """가짜 지식·여러 동기화 상태·폐기 전후 토큰을 실제 백업 검증에서도 재사용합니다."""
     for key in ("knowledge", "disabled", "empty", "broken", "reading"):
         mapping = (
@@ -272,7 +274,7 @@ def seed_restore_data(engine, *, include_grading=True):
                 submission_key=UUID(int=6006),
                 question_version=1,
                 confidence=4,
-                receipt_seq=1,
+                receipt_seq=2 if include_outcomes else 1,
                 accepted_at=accepted,
                 answer={"format": "SUBJECTIVE", "text": "개발용 가상 학습자 답변입니다."},
                 input_snapshot={
@@ -296,7 +298,7 @@ def seed_restore_data(engine, *, include_grading=True):
                 },
             )
         )
-        session.get(LearningControl, 1).next_receipt_seq = 2
+        session.get(LearningControl, 1).next_receipt_seq = 3 if include_outcomes else 2
         session.flush()
         if include_grading:
             response = session.get(QuizResponse, UUID(int=6005))
@@ -310,6 +312,105 @@ def seed_restore_data(engine, *, include_grading=True):
                     next_run_at=now + timedelta(minutes=10),
                     input_snapshot=_new_plan(response, "SCRIPTED", "grading-v1").model_dump(
                         mode="json"
+                    ),
+                )
+            )
+            session.flush()
+        if include_outcomes:
+            # 별도 과거 MCQ 결과와 미완료 주관식 작업을 함께 백업합니다.
+            accepted = now - timedelta(days=2)
+            historical_plan = generation_plan(accepted, import_id=plan.slots[0].claims[0].import_id)
+            day, end = session_window(accepted)
+            session.add(
+                DailySession(
+                    id=UUID(int=7001),
+                    session_date=day,
+                    deadline_at=end,
+                    status="COMPLETED",
+                    generation_status="READY",
+                    planned_count=1,
+                    published_at=accepted - timedelta(seconds=1),
+                    closed_at=accepted + timedelta(seconds=1),
+                    closed_reason="ALL_ANSWERED",
+                )
+            )
+            session.flush()
+            session.add(
+                QuizGenerationJob(
+                    id=UUID(int=7002),
+                    session_id=UUID(int=7001),
+                    status="SUCCEEDED",
+                    input_snapshot=historical_plan.model_dump(mode="json"),
+                )
+            )
+            session.flush()
+            session.add(
+                QuizSlot(
+                    id=UUID(int=7003),
+                    generation_job_id=UUID(int=7002),
+                    slot_no=1,
+                    unit_id=UUID(int=4001),
+                    recipe_id=UUID(int=4002),
+                    status="VALIDATED",
+                    input_snapshot=historical_plan.slots[0].model_dump(mode="json"),
+                )
+            )
+            session.flush()
+            session.add(
+                QuizItem(
+                    id=UUID(int=7004),
+                    slot_id=UUID(int=7003),
+                    format="MCQ",
+                    version=1,
+                    estimated_b=stored.item.estimated_b,
+                    data=stored.item.data,
+                    parameters_snapshot=stored.item.parameters_snapshot,
+                )
+            )
+            session.flush()
+            session.add_all(
+                [
+                    QuizItemClaim(
+                        item_id=UUID(int=7004),
+                        vault_id=c.vault_id,
+                        claim_id=c.claim_id,
+                        import_id=c.import_id,
+                        content_hash=c.content_hash,
+                        verification_revision=c.verification_revision,
+                        claim_snapshot=c.claim_snapshot,
+                    )
+                    for c in stored.claims
+                ]
+            )
+            snapshot = dict(session.get(QuizResponse, UUID(int=6005)).input_snapshot)
+            snapshot.update(
+                slot=historical_plan.slots[0].model_dump(mode="json"), item=stored.item.data
+            )
+            session.add(
+                QuizResponse(
+                    id=UUID(int=7005),
+                    item_id=UUID(int=7004),
+                    submission_key=UUID(int=7006),
+                    question_version=1,
+                    confidence=3,
+                    receipt_seq=1,
+                    accepted_at=accepted,
+                    answer={"format": "MCQ", "choice_id": "B"},
+                    input_snapshot=snapshot,
+                )
+            )
+            session.flush()
+            session.add(
+                GradingOutcome(
+                    id=UUID(int=7007),
+                    response_id=UUID(int=7005),
+                    **_outcome_values(
+                        "mcq-v1",
+                        "GRADED",
+                        0,
+                        stored.item.data["explanation"],
+                        None,
+                        {"choice_id": "B", "correct_choice_id": "A"},
                     ),
                 )
             )

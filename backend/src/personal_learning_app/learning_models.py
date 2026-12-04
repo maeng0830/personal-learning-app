@@ -366,3 +366,49 @@ class GradingJob(Base):
     recovery_epoch: Mapped[UUID | None] = mapped_column(Uuid)
     recovery_previous_status: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class GradingOutcome(Base):
+    __tablename__ = "grading_outcomes"
+    __table_args__ = (
+        UniqueConstraint("response_id", name="grading_outcomes_response"),
+        CheckConstraint(
+            "status IN ('GRADED','UNCERTAIN','FAILED','SKIPPED_BUDGET','INVALIDATED')",
+            name="grading_outcomes_status",
+        ),
+        CheckConstraint(
+            "(grading_version = 'mcq-v1' AND max_score = 1 "
+            "AND status IN ('GRADED','INVALIDATED')) OR "
+            "(grading_version = 'subjective-grading-v1' AND max_score = 3)",
+            name="grading_outcomes_version",
+        ),
+        CheckConstraint(
+            "(status = 'GRADED' AND score IS NOT NULL AND score BETWEEN 0 AND max_score "
+            "AND reason IS NULL) OR (status <> 'GRADED' AND score IS NULL AND reason IS NOT NULL)",
+            name="grading_outcomes_score",
+        ),
+        CheckConstraint(
+            "char_length(feedback) BETWEEN 1 AND 8000", name="grading_outcomes_feedback"
+        ),
+        CheckConstraint(
+            "reason IS NULL OR char_length(reason) BETWEEN 1 AND 1000",
+            name="grading_outcomes_reason",
+        ),
+        CheckConstraint(
+            "COALESCE(jsonb_typeof(data) = 'object' AND data -> 'schema_version' = '1'::jsonb "
+            "AND data -> 'grading_version' = to_jsonb(grading_version) "
+            "AND data -> 'status' = to_jsonb(status), false)",
+            name="grading_outcomes_data",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    response_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("responses.id"))
+    status: Mapped[str] = mapped_column(Text)
+    score: Mapped[int | None] = mapped_column(Integer)
+    max_score: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str | None] = mapped_column(Text)
+    feedback: Mapped[str] = mapped_column(Text)
+    grading_version: Mapped[str] = mapped_column(Text)
+    data: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

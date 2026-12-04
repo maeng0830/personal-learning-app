@@ -224,6 +224,8 @@ class SubjectiveGradingRequest(LlmRequest):
 
 
 class TokenUsage(LlmModel):
+    model_config = ConfigDict(revalidate_instances="always")
+
     input_tokens: Annotated[int, Field(ge=0, le=2**63 - 1)]
     output_tokens: Annotated[int, Field(ge=0, le=2**63 - 1)]
 
@@ -245,12 +247,16 @@ class _GenerationEnvelope(LlmModel):
 
 
 class CriterionAssessment(LlmModel):
+    model_config = ConfigDict(revalidate_instances="always")
+
     criterion_id: Identifier
     awarded_points: Annotated[int, Field(ge=0, le=3)]
     feedback: ShortText
 
 
 class GradingOutput(LlmModel):
+    model_config = ConfigDict(revalidate_instances="always")
+
     schema_version: Annotated[int, Field(ge=1, le=1)]
     status: Literal["GRADED", "UNCERTAIN"]
     score: Annotated[int, Field(ge=0, le=3)] | None
@@ -272,6 +278,8 @@ class GradingOutput(LlmModel):
 
 
 class GradingResult(LlmModel):
+    model_config = ConfigDict(revalidate_instances="always")
+
     output: GradingOutput
     usage: TokenUsage | None
 
@@ -319,8 +327,13 @@ def validate_generation_output(
 def validate_grading_output(
     request: SubjectiveGradingRequest, raw: bytes, *, usage: TokenUsage | None = None
 ) -> GradingResult:
+    return validate_grading_result(request, {"output": _output_document(raw), "usage": usage})
+
+
+def validate_grading_result(request: SubjectiveGradingRequest, value: object) -> GradingResult:
     try:
-        output = GradingOutput.model_validate(_output_document(raw))
+        result = GradingResult.model_validate(value)
+        output = result.output
         if output.status == "GRADED":
             criteria = {item.criterion_id: item.points for item in request.question.rubric.criteria}
             if (
@@ -333,7 +346,7 @@ def validate_grading_output(
                 raise ValueError("Grade does not match original rubric")
     except ValidationError, ValueError:
         raise LearningLlmError("INVALID_OUTPUT") from None
-    return GradingResult(output=output, usage=usage)
+    return result
 
 
 @runtime_checkable

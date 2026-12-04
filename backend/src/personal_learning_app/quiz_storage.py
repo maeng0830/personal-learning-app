@@ -12,6 +12,7 @@ from personal_learning_app.db import require_transaction
 from personal_learning_app.learning_models import (
     DailySession,
     GradingJob,
+    GradingOutcome,
     LearningControl,
     QuizGenerationJob,
     QuizItem,
@@ -61,6 +62,7 @@ def _require_flushed_quiz_state(session: Session) -> None:
                 QuizItemClaim,
                 QuizResponse,
                 GradingJob,
+                GradingOutcome,
             ),
         )
         and session.is_modified(row, include_collections=False)
