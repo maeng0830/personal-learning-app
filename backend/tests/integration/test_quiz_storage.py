@@ -86,6 +86,8 @@ def test_migration_is_explicit_preserves_existing_data_and_seeds_only_control(
         {
             "id": 1,
             "next_receipt_seq": 1,
+            "source_version": 0,
+            "published_source_version": 0,
             "recovery_epoch": None,
             "recovery_required": False,
             "projection_rebuild_required": False,

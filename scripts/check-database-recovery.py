@@ -33,7 +33,7 @@ database = Database(settings)
 initialize_admin(database.engine, "recovery-test-original-password")
 sys.path[:0] = ["tests", "tests/integration"]
 helpers = runpy.run_path("tests/integration/test_knowledge_recovery.py")
-helpers["seed_restore_data"](database.engine, include_outcomes=True)
+helpers["seed_restore_data"](database.engine, include_outcomes=True, include_events=True)
 with database.engine.begin() as connection:
     connection.execute(text(
         "CREATE TABLE recovery_sentinel (id bigserial PRIMARY KEY, value jsonb, content bytea)"
@@ -56,7 +56,8 @@ from personal_learning_app.knowledge_eligibility import claim_eligibility
 from personal_learning_app.learning import LearningUnitKey, RecipeKey
 from personal_learning_app.learning_storage import get_learning_unit, get_generation_recipe
 from personal_learning_app.learning_models import (
-    GradingJob, GradingOutcome, LearningControl, QuizGenerationJob, QuizItem, QuizResponse,
+    GradingJob, GradingOutcome, LearningControl, LearningEvent,
+    QuizGenerationJob, QuizItem, QuizResponse,
 )
 from personal_learning_app.quiz_item_storage import get_generation_slots, get_quiz_item
 from personal_learning_app.quiz_storage import get_daily_generation
@@ -97,7 +98,8 @@ with Session(database.engine) as session, session.begin():
     assert claim_id == "claim:demo:ready-only"
     assert job.recovery_epoch is job.recovery_previous_status is job.recovery_approved_at is None
     control = session.get(LearningControl, 1)
-    assert not control.recovery_required and not control.projection_rebuild_required
+    assert not control.recovery_required and control.projection_rebuild_required
+    assert control.source_version == 1 and control.published_source_version == 0
     assert control.recovery_epoch is None
     daily = session.execute(text("SELECT session_date FROM daily_sessions WHERE id=:id"),
         {"id": UUID(int=5001)}).scalar_one()
@@ -130,6 +132,13 @@ with Session(database.engine) as session, session.begin():
     assert outcome.feedback == session.get(QuizItem, UUID(int=7004)).data["explanation"]
     assert outcome.data["result"] == {"choice_id": "B", "correct_choice_id": "A"}
     assert session.get(QuizResponse, UUID(int=7005)).receipt_seq == 1
+    learning_event = session.scalar(select(LearningEvent))
+    assert learning_event.event_type == "GRADED" and learning_event.source_version == 1
+    assert learning_event.outcome_id == outcome.id
+    assert learning_event.response_id == outcome.response_id
+    assert learning_event.receipt_seq == 1
+    assert learning_event.data["observation"]["score"] == 0
+    assert learning_event.data["observation"]["valid"] is True
     assert stored.claims[0].claim_snapshot == job.input_snapshot["slots"][0]["claims"][0]["claim"]
     try:
         require_import_token(session, "pla_import_" + "R" * 43, "knowledge")
@@ -290,6 +299,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert artifacts_after[name] == artifacts_before[name]
     assert artifacts_after["grading_jobs"] == artifacts_before["grading_jobs"]
     assert artifacts_after["grading_outcomes"] == artifacts_before["grading_outcomes"]
+    assert artifacts_after["learning_events"] == artifacts_before["learning_events"]
 database.engine.dispose()
 """
 

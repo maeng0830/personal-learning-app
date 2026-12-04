@@ -1,4 +1,4 @@
-"""채점 결과를 불변으로 저장합니다. 학습 효과·공개 API·외부 호출은 후속 연결입니다."""
+"""채점 결과와 불변 학습 입력을 저장합니다. 계산·공개 API·외부 호출은 후속입니다."""
 
 import json
 from uuid import UUID, uuid4
@@ -8,6 +8,7 @@ from sqlalchemy import insert, select, update
 from sqlalchemy.orm import Session
 
 from personal_learning_app.db import require_transaction
+from personal_learning_app.learning_event_storage import _record_learning_event
 from personal_learning_app.learning_llm import (
     GenerationSlot,
     LearningLlmError,
@@ -92,12 +93,17 @@ def _persist(session, response, values, existing=None):
     if existing is not None:
         if any(getattr(existing, key) != value for key, value in values.items()):
             raise QuizStorageError("GRADING_RESULT_CONFLICT")
+        if existing.status == "GRADED":
+            _record_learning_event(session, response, existing, "GRADED", create=False)
         return existing
-    return session.scalar(
+    outcome = session.scalar(
         insert(GradingOutcome)
         .values(id=uuid4(), response_id=response.id, **values)
         .returning(GradingOutcome)
     )
+    if outcome.status == "GRADED":
+        _record_learning_event(session, response, outcome, "GRADED")
+    return outcome
 
 
 def store_mcq_response(session: Session, item_id: UUID, value: object) -> GradingOutcome:
@@ -114,6 +120,8 @@ def store_mcq_response(session: Session, item_id: UUID, value: object) -> Gradin
         response = store_response(session, item_id, submission)
         existing = get_grading_outcome(session, response.id)
         if existing is not None:
+            if existing.status == "GRADED":
+                _record_learning_event(session, response, existing, "GRADED", create=False)
             return existing
         if existed:
             raise QuizStorageError("GRADING_RESULT_MISSING")
@@ -332,6 +340,7 @@ def record_invalidated_outcome(session: Session, response_id: UUID) -> GradingOu
             raise QuizStorageError("ITEM_NOT_INVALIDATED")
         existing = get_grading_outcome(session, response_id)
         if existing is not None:
+            _record_learning_event(session, response, existing, "EXCLUDED", item=item)
             return existing
         subjective = response.answer["format"] == "SUBJECTIVE"
         plan = _job_plan(job, response) if job is not None else None
@@ -363,4 +372,5 @@ def record_invalidated_outcome(session: Session, response_id: UUID) -> GradingOu
                     recovery_previous_status=None,
                 )
             )
+        _record_learning_event(session, response, outcome, "EXCLUDED", item=item)
         return outcome

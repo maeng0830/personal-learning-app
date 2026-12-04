@@ -188,7 +188,14 @@ class TestMcqOutcomes:
                 update(QuizItem).values(invalidated_at=p.now, invalidation_reason="WITHDRAWN")
             )
         before = database_state(p.engine)
-        assert invalidate(p) == identifier and database_state(p.engine) == before
+        assert invalidate(p) == identifier
+        after = database_state(p.engine)
+        assert after["grading_outcomes"] == before["grading_outcomes"]
+        assert after["responses"] == before["responses"]
+        assert [
+            e["event_type"]
+            for e in sorted(after["learning_events"], key=lambda e: e["source_version"])
+        ] == ["GRADED", "EXCLUDED"]
         with pytest.raises(IntegrityError) as error, p.engine.begin() as connection:
             connection.execute(delete(QuizResponse).where(QuizResponse.id == p.response_id))
         assert error.value.orig.sqlstate == "23503"
@@ -376,11 +383,13 @@ class TestSubjectiveOutcomes:
             )
         prepare_restore(p.engine)
         before = database_state(p.engine)
-        assert invalidate(p) == identifier and grade(p) == identifier
-        assert database_state(p.engine) == before
+        assert invalidate(p) == identifier
+        after = database_state(p.engine)
+        assert after["grading_outcomes"] == before["grading_outcomes"]
+        assert grade(p) == identifier and database_state(p.engine) == after
         with pytest.raises(QuizStorageError, match="EXECUTION_REPLACED"):
             grade(p, execution_token=uuid4())
-        assert database_state(p.engine) == before
+        assert database_state(p.engine) == after
 
     @pytest.mark.parametrize("status", ["QUEUED", "RUNNING", "RETRY_WAIT", "BLOCKED_BY_RECOVERY"])
     def test_pending_invalidation_keeps_null_score_and_cancels_job(self, running, status):
@@ -450,20 +459,19 @@ class TestSubjectiveOutcomes:
 def test_migration_preserves_existing_history_without_grading_it(
     database_engine, migration_command
 ):
-    subprocess.run(migration_command[:-1] + ["0010_grading_jobs"], check=True, capture_output=True)
+    subprocess.run(migration_command, check=True, capture_output=True)
     seed_restore_data(database_engine)
-    with database_engine.connect() as connection:
-        existing = {
-            name: [
-                dict(row)
-                for row in connection.execute(select(table).order_by(*table.primary_key)).mappings()
-            ]
-            for name, table in Base.metadata.tables.items()
-            if name != "grading_outcomes"
-        }
+    subprocess.run(
+        migration_command[:-2] + ["downgrade", "0010_grading_jobs"], check=True, capture_output=True
+    )
+    existing = database_state(database_engine, reflect=True)
     for _ in range(2):
         subprocess.run(migration_command, check=True, capture_output=True)
-    assert database_state(database_engine) == existing | {"grading_outcomes": []}
+    existing["learning_control"][0].update(source_version=0, published_source_version=0)
+    assert database_state(database_engine) == existing | {
+        "grading_outcomes": [],
+        "learning_events": [],
+    }
     with database_engine.connect() as connection:
         assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []
 

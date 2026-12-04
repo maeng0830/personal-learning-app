@@ -14,6 +14,7 @@ from personal_learning_app.learning_models import (
     GradingJob,
     GradingOutcome,
     LearningControl,
+    LearningEvent,
     QuizGenerationJob,
     QuizItem,
     QuizItemClaim,
@@ -63,6 +64,7 @@ def _require_flushed_quiz_state(session: Session) -> None:
                 QuizResponse,
                 GradingJob,
                 GradingOutcome,
+                LearningEvent,
             ),
         )
         and session.is_modified(row, include_collections=False)
@@ -106,7 +108,10 @@ def register_today_generation(session: Session, plan: GenerationPlan | None) -> 
         control = _lock_control(session)
         if control.recovery_required:
             raise QuizStorageError("RECOVERY_REQUIRED")
-        if control.projection_rebuild_required:
+        if (
+            control.projection_rebuild_required
+            or control.source_version != control.published_source_version
+        ):
             raise QuizStorageError("LEARNING_STATE_PENDING")
         now = _now(session)
         day, deadline = session_window(now)
