@@ -67,11 +67,14 @@ def _check_date(session: Session, daily: DailySession) -> None:
         raise QuizStorageError("DATE_CHANGED")
 
 
-def _lock_generation(session: Session, job_id: UUID):
+def _lock_generation_context(session: Session, job_id: UUID):
     control = _lock_control(session)
     if control.recovery_required:
         raise QuizStorageError("RECOVERY_REQUIRED")
-    if control.projection_rebuild_required:
+    if (
+        control.projection_rebuild_required
+        or control.source_version != control.published_source_version
+    ):
         raise QuizStorageError("LEARNING_STATE_PENDING")
     daily = session.scalar(
         select(DailySession)
@@ -88,6 +91,10 @@ def _lock_generation(session: Session, job_id: UUID):
         .with_for_update()
         .execution_options(populate_existing=True)
     )
+    return control, daily, job
+
+
+def _check_generation(session: Session, daily: DailySession, job: QuizGenerationJob):
     if daily.status != "PLANNED" or daily.published_at is not None:
         raise QuizStorageError("SESSION_CLOSED")
     if job.status not in {"QUEUED", "RUNNING", "RETRY_WAIT"}:
@@ -102,7 +109,12 @@ def _lock_generation(session: Session, job_id: UUID):
             raise ValueError("Plan does not match session")
     except ValidationError, ValueError, TypeError:
         raise QuizStorageError("GENERATION_PLAN_INVALID") from None
-    return control, daily, job, plan
+    return plan
+
+
+def _lock_generation(session: Session, job_id: UUID):
+    control, daily, job = _lock_generation_context(session, job_id)
+    return control, daily, job, _check_generation(session, daily, job)
 
 
 def _check_claim_versions(session: Session, plan: GenerationPlan) -> None:
