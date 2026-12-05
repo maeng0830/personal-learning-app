@@ -1,11 +1,12 @@
-"""현재 DB snapshot의 출제 자격을 조회합니다. 승인·학습 이벤트를 생성하지 않습니다."""
+"""현재 지식의 출제 자격과 서비스 공통 잠금입니다. 승인·학습 이벤트는 생성하지 않습니다."""
 
 from datetime import UTC
 
 from pydantic import ValidationError
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import and_, exists, func, select, text
 from sqlalchemy.orm import Session
 
+from personal_learning_app.db import require_transaction
 from personal_learning_app.knowledge import Claim, Concept, Objective
 from personal_learning_app.knowledge_imports import KnowledgeImportError
 from personal_learning_app.knowledge_models import (
@@ -16,8 +17,23 @@ from personal_learning_app.knowledge_models import (
     KnowledgeConcept,
     KnowledgeConceptVersion,
     KnowledgeScope,
+    KnowledgeVault,
     KnowledgeVerification,
 )
+
+
+def lock_knowledge_state(session: Session) -> None:
+    """전용 쓰기 트랜잭션에서 control/job보다 먼저 호출합니다."""
+    require_transaction(session)
+    with session.no_autoflush:
+        # 새 Vault/scope 등록의 phantom을 막습니다. scope 테이블 잠금은 import와 교착합니다.
+        session.execute(text("LOCK TABLE knowledge_vaults IN SHARE MODE"))
+        session.scalars(
+            select(KnowledgeVault.vault_id).order_by(KnowledgeVault.vault_id).with_for_update()
+        ).all()
+        session.scalars(
+            select(KnowledgeScope.scope_key).order_by(KnowledgeScope.scope_key).with_for_update()
+        ).all()
 
 
 def claim_eligibility(
