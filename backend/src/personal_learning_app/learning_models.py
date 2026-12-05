@@ -354,6 +354,91 @@ class QuizItemClaim(Base):
     claim_snapshot: Mapped[dict] = mapped_column(JSONB)
 
 
+class GenerationRequest(Base):
+    __tablename__ = "generation_requests"
+    __table_args__ = (
+        CheckConstraint("input_hash ~ '^[0-9a-f]{64}$'", name="generation_requests_hash"),
+        CheckConstraint(
+            "COALESCE(jsonb_typeof(input_snapshot) = 'object' AND "
+            "input_snapshot -> 'schema_version' = '1'::jsonb AND "
+            "input_snapshot -> 'purpose' = to_jsonb('QUIZ_GENERATION'::text) AND "
+            "input_snapshot -> 'request_id' = to_jsonb(id::text), false)",
+            name="generation_requests_snapshot",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    job_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("quiz_generation_jobs.id"))
+    input_snapshot: Mapped[dict] = mapped_column(JSONB)
+    input_hash: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class GenerationRequestSlot(Base):
+    __tablename__ = "generation_request_slots"
+    __table_args__ = (
+        UniqueConstraint("slot_id", "quality_round", name="generation_request_slots_round"),
+        CheckConstraint("quality_round BETWEEN 1 AND 3", name="generation_request_slots_limit"),
+    )
+
+    request_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("generation_requests.id"), primary_key=True
+    )
+    slot_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("quiz_slots.id"), primary_key=True)
+    quality_round: Mapped[int] = mapped_column(SmallInteger)
+
+
+class GenerationAttempt(Base):
+    __tablename__ = "generation_attempts"
+    __table_args__ = (
+        UniqueConstraint("request_id", "attempt_no", name="generation_attempts_number"),
+        CheckConstraint("attempt_no BETWEEN 1 AND 3", name="generation_attempts_limit"),
+        CheckConstraint(
+            "(status = 'STARTED' AND finished_at IS NULL AND result IS NULL AND "
+            "error_code IS NULL AND retry_not_before IS NULL) OR "
+            "(status = 'RESPONDED' AND finished_at IS NOT NULL AND result IS NOT NULL AND "
+            "error_code IS NULL AND retry_not_before IS NULL) OR "
+            "(status = 'FAILED' AND finished_at IS NOT NULL AND result IS NULL AND "
+            "error_code IS NOT NULL)",
+            name="generation_attempts_state",
+        ),
+        CheckConstraint(
+            "error_code IS NULL OR error_code IN ('TIMEOUT','TRANSIENT_ERROR','RATE_LIMITED',"
+            "'NOT_CONFIGURED','PERMANENT_ERROR','SCRIPT_EXHAUSTED','UNEXPECTED_REQUEST')",
+            name="generation_attempts_error",
+        ),
+        CheckConstraint(
+            "isfinite(started_at) AND (finished_at IS NULL OR "
+            "(isfinite(finished_at) AND finished_at >= started_at)) AND "
+            "(retry_not_before IS NULL OR (status = 'FAILED' AND attempt_no < 3 AND "
+            "error_code IN ('TIMEOUT','TRANSIENT_ERROR','RATE_LIMITED') AND "
+            "isfinite(retry_not_before) AND retry_not_before >= finished_at))",
+            name="generation_attempts_times",
+        ),
+        CheckConstraint(
+            "result IS NULL OR jsonb_typeof(result) = 'object'", name="generation_attempts_result"
+        ),
+        CheckConstraint(
+            "retry_after_seconds IS NULL OR (status = 'FAILED' AND "
+            "retry_after_seconds BETWEEN 0 AND 2147483647)",
+            name="generation_attempts_retry_after",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    request_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("generation_requests.id"))
+    attempt_no: Mapped[int] = mapped_column(SmallInteger)
+    execution_token: Mapped[UUID] = mapped_column(Uuid)
+    recovery_epoch: Mapped[UUID | None] = mapped_column(Uuid)
+    status: Mapped[str] = mapped_column(Text, server_default=text("'STARTED'"))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    result: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    error_code: Mapped[str | None] = mapped_column(Text)
+    retry_not_before: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    retry_after_seconds: Mapped[int | None] = mapped_column(Integer)
+
+
 class QuizResponse(Base):
     __tablename__ = "responses"
     __table_args__ = (

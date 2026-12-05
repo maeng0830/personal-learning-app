@@ -345,7 +345,9 @@ def test_migration_preserves_history_without_seeding_or_marking_published(
     before = database_state(database_engine, reflect=True)
     for _ in range(2):
         subprocess.run(migration_command, check=True, capture_output=True)
-    assert database_state(database_engine) == before | {name: [] for name in TABLES}
+    assert database_state(database_engine) == before | {
+        name: [] for name in Base.metadata.tables.keys() - before.keys()
+    }
     with database_engine.connect() as connection:
         assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []
     subprocess.run(

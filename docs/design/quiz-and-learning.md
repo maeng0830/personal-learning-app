@@ -2,7 +2,7 @@
 
 이 문서는 검증된 지식을 **오늘의 문제 → 답변 저장 → 채점 → 숙련도·복습 일정 → 다음 출제**로 연결하는 4단계 설계 초안입니다. [아키텍처](../architecture.md)의 학습·인증·실행·비용 정책을 데이터, 상태 전이, API와 트랜잭션으로 구체화합니다. [지식 가져오기 설계](knowledge-sync.md)의 identity·불변 버전·출제 게이트를 재사용합니다.
 
-**기준일: 2026-12-06. 상태: 주요 정책 확정·순수 학습 계산·LLM 계약/대역과 학습 identity·세션/생성 작업·슬롯/비공개 문항/근거·답변 원본·주관식 채점 작업 등록/복원 보류·불변 채점 결과·학습 이벤트/version·replay 작업 등록/복원 보류 구현입니다.** 아래 8.4의 계산 코드, 2.1의 요청·출력 검증 및 개발·테스트 대역, 3.3의 Learning Unit·Recipe 저장, 3.4의 날짜별 세션·생성 작업 등록/조회와 복원 보류, 3.5의 슬롯·비공개 문항·전체 근거와 3.6의 답변 원본·접수 순번과 3.7의 주관식 채점 작업 등록/복원 보류와 3.8의 불변 채점 결과와 3.9의 학습 이벤트/version 저장과 3.10의 replay 작업 등록/복원 보류를 구현했습니다. 3.11의 학습 projection DB 저장 기반·3.12의 replay 점유/입력 확보와 3.13의 전체 계산·최종 게시 내부 서비스와 3.14의 생성 작업 점유/lease 제어를 추가했습니다. 퀴즈 API·자동 실행기·import 무효화·UI 연결은 아직 미구현이며 아래 전체 흐름은 후속 구현을 포함합니다. 1~3단계에서 검증한 인증·지식 API와 구분합니다.
+**기준일: 2026-12-06. 상태: 주요 정책 확정·순수 학습 계산·LLM 계약/대역과 학습 identity·세션/생성 작업·슬롯/비공개 문항/근거·답변 원본·주관식 채점 작업 등록/복원 보류·불변 채점 결과·학습 이벤트/version·replay 작업 등록/복원 보류 구현입니다.** 아래 8.4의 계산 코드, 2.1의 요청·출력 검증 및 개발·테스트 대역, 3.3의 Learning Unit·Recipe 저장, 3.4의 날짜별 세션·생성 작업 등록/조회와 복원 보류, 3.5의 슬롯·비공개 문항·전체 근거와 3.6의 답변 원본·접수 순번과 3.7의 주관식 채점 작업 등록/복원 보류와 3.8의 불변 채점 결과와 3.9의 학습 이벤트/version 저장과 3.10의 replay 작업 등록/복원 보류를 구현했습니다. 3.11의 학습 projection DB 저장 기반·3.12의 replay 점유/입력 확보와 3.13의 전체 계산·최종 게시 내부 서비스와 3.14의 생성 작업 점유/lease 제어와 3.15의 생성 요청/시도 영속화를 추가했습니다. 퀴즈 API·자동 실행기·import 무효화·UI 연결은 아직 미구현이며 아래 전체 흐름은 후속 구현을 포함합니다. 1~3단계에서 검증한 인증·지식 API와 구분합니다.
 
 전체 흐름은 다음과 같습니다.
 
@@ -100,7 +100,7 @@
 | `responses` | UUID, `item_id UNIQUE`, `submission_key UNIQUE`, 불변 정규화 payload·확신도·문항 version, `receipt_seq UNIQUE`, `accepted_at`, 제출 당시 지식/난도/학습 설정 snapshot. 원본 UPDATE/DELETE 금지입니다. |
 | `grading_jobs` | UUID, `response_id UNIQUE`, 상태·요청 snapshot·실행 token·lease·다음 시각. MCQ는 외부 채점 job을 만들지 않습니다. |
 | `grading_outcomes` | UUID, `response_id UNIQUE`, 채점 상태·정수 점수/최대 점수 또는 NULL, 사유·feedback·채점 version·결과 snapshot. 확정 결과를 새 설정으로 덮어쓰지 않습니다. |
-| `job_requests` / `job_attempts` | 논리 요청 ID·입력 hash·품질 회차/슬롯 목록과 `UNIQUE(request_id, attempt_no)`; 각 실제 호출 전후를 보존합니다. 실행기 점유 횟수와 통신 시도 수는 별개입니다. |
+| `generation_requests` / `generation_request_slots` / `generation_attempts` | 생성 논리 요청 ID·입력 hash·슬롯별 품질 회차와 `UNIQUE(request_id, attempt_no)`를 보존합니다. 실행기 점유 횟수와 통신 시도 수는 별개이며 주관식 채점의 시도 기록은 후속 범위입니다. |
 | `learning_events` | UUID, `source_version`, response ID·원래 `receipt_seq`, `GRADED` 또는 `EXCLUDED`, 점수/난도/Recipe/가중치/설정 입력, 무효화 근거. 같은 원인 재처리를 UNIQUE로 막는 불변 이벤트입니다. |
 | `learning_unit_states` / `recipe_states` | 단위/Recipe PK, 계산 결과와 대상 source version·알고리즘 version. 게시 여부는 전역 control로 구분하는 재생성 가능한 projection입니다. |
 | `learning_replay_jobs` | 대기/실행/재시도·target source version·lease. 단일 사용자당 진행 작업을 합치되, 실행 중 새 이벤트가 들어오면 이전 target을 바꾸지 않고 후속 필요성을 남깁니다. |
@@ -343,6 +343,32 @@ migration은 세션/작업을 seed하지 않고 기술용 전역 행 하나만 `
 점유는 새 lease, 갱신/반납은 기존 lease가 DML 뒤에도 유효한지 DB 시각으로 확인하며 날짜도 다시 검사합니다. 만료·교체된 실행은 `EXECUTION_REPLACED`이고 호출자는 날짜 변경·DB/commit 오류를 포함한 모든 실패에서 전체 rollback해야 합니다. 세션 생성 상태와 작업 상태·token/lease가 일부만 남아서는 안 됩니다. 전역 학습 보류는 갱신/반납에도 적용하며, 해당 상태가 해소될 때까지 원본과 실행을 보존합니다. 소유권이 만료되면 이후 같은 작업을 다시 점유할 수 있습니다.
 
 새 ticket은 기존 `store_generated_item`에 token/epoch로 전달할 수 있으며, 과거 실행의 저장은 거부하고 새 실행의 동일 초안 저장은 기존 문항으로 수렴합니다. 이 ticket은 현재 지식 게이트 통과·비용 예약·외부 호출/문항 공개 허가가 아닙니다. 현재 근거/시도 검사·실패/재시도 일정·LLM 호출·부분/0문항 최종 게시·기동/폴링 실행기·Today GET/POST·복원 재개는 후속 범위이며 기동·GET·새 FULL로 자동 점유하지 않습니다.
+
+### 3.15 생성 요청과 호출 시도 영속화의 구현 계약
+
+4-D-2는 **고정 생성 계획 → 논리 요청/슬롯별 품질 회차 등록 → 실제 호출 전 시도 시작 기록 → 정규화 결과 또는 안전한 오류 기록**을 내부 저장 함수로 연결합니다. 목적은 프로세스 종료·lease 회수·동일 요청 재전송으로 요청 ID와 입력이 바뀌거나 통신/품질 한도가 초기화되지 않게 하는 것입니다. 실제 클라이언트 호출·현재 게이트/비용 허가·자동 실행/재시도와 공개 API는 후속 범위입니다.
+
+`0015_generation_requests` migration은 빈 테이블 세 개와 이력 보호 trigger만 추가합니다. 기존 작업/슬롯/초안·점수·학습 상태를 바꾸거나 과거 호출을 추정해 seed하지 않습니다. [quiz_generation_requests.py](../../backend/src/personal_learning_app/quiz_generation_requests.py)는 기존 RUNNING 생성 작업의 control→세션→job 잠금·당일/계획·token/lease/epoch 검사를 재사용합니다. 호출자는 명시적 루트 트랜잭션에서 성공을 commit한 후 연결을 반환하고 외부 클라이언트를 실행해야 하며, 오류 시 전체 rollback합니다. 함수가 호출이나 commit을 대신하지 않습니다.
+
+| 저장 대상 | 구현한 계약 |
+|---|---|
+| `generation_requests` | UUID 논리 request ID, 생성 job FK, strict `QuizGenerationRequest` 전체 snapshot과 SHA-256 입력 hash, DB 생성 시각입니다. hash는 Unicode를 유지한 UTF-8 JSON의 정렬된 객체 key·최소 공백 표현으로 계산하며 배열 순서를 보존합니다. UUID/purpose/schema version·hash 형식은 CHECK로 검사합니다. |
+| `generation_request_slots` | request/slot FK, `(request_id, slot_id)` PK, `(slot_id, quality_round)` UNIQUE와 1~3 회차 CHECK입니다. 품질 회차는 슬롯별 이력에서 파생하며 job나 슬롯의 가변 카운터를 초기화하지 않습니다. |
+| `generation_attempts` | UUID 시도 ID, request FK, 1~3의 통신 번호·실행 token/epoch·시작/완료 시각·STARTED/RESPONDED/FAILED·정규화 결과 또는 안전한 오류 code·Retry-After와 재시도 최소 시각입니다. `(request_id, attempt_no)`는 UNIQUE입니다. STARTED는 결과가 없는 사용된 시도이며 미호출/무료라고 추정하지 않습니다. |
+
+요청/슬롯 회차는 UPDATE/DELETE를 거부합니다. 시도는 식별자·번호·소유권·시작 시각을 고정하고 STARTED에서 최초 RESPONDED/FAILED로 한 번만 전환할 수 있습니다. 확정 결과 변경·시도 DELETE도 trigger가 거부합니다. FK에 CASCADE 삭제를 넣지 않으며 이력 삭제로 한도를 되살리지 않습니다.
+
+- `register_generation_request(session, claim, request_id, slot_nos)`는 기존 고정 계획에서 명시한 1~4개 슬롯만 정렬해 요청을 구성합니다. 중복/잘못된 슬롯·저장되지 않은 슬롯·기존 문항/종료 슬롯·불변 Claim 출처 불일치를 거부합니다. 같은 ID/입력은 기존 요청으로 수렴하고 ID를 다른 job/슬롯 입력에 재사용하면 `GENERATION_REQUEST_CONFLICT`입니다. snapshot과 hash, request/slot/job 소속을 읽을 때도 대조합니다.
+- 최초 품질 요청은 round=1입니다. 이 회차 등록은 검증 실패 횟수 자체를 뜻하지 않습니다. 다음 품질 요청은 종전 요청의 **정상 응답과 해당 슬롯의 검증 실패**가 영속화된 경우에만 round+1을 할당합니다. 성공 슬롯은 재생성하지 않습니다. 아직 시도 없음·결과 없는 STARTED·통신 실패/영구 오류에는 `QUALITY_RETRY_NOT_ALLOWED`이며, 세 번째 품질 회차 뒤에는 `QUALITY_ATTEMPTS_EXHAUSTED`입니다. 회당 4슬롯은 하루 계획 수 상한이 아닙니다.
+- `begin_generation_attempt(session, claim, request_id, attempt_id)`는 시작 전에 새 번호와 소유권을 저장하고 관련 슬롯을 GENERATING으로 바꿉니다. 불변 반환값은 요청·시도 ID/번호와 `created`를 포함합니다. 같은 시도 ID·요청·소유권의 재전송은 `created=false`이며 새 호출을 뜻하지 않습니다. 다른 실행에서 같은 시도 ID를 재사용하면 `GENERATION_ATTEMPT_CONFLICT`입니다. 같은 실행의 미완료 시도에 새 키를 주어 병렬 호출하지 못하게 합니다.
+- lease 회수 후 다른 token은 기존 STARTED를 지우거나 완료로 추정하지 않고 새 시도 ID/다음 번호로 진행할 수 있습니다. 시작한 시도 세 번은 결과가 없어도 `COMMUNICATION_ATTEMPTS_EXHAUSTED`로 제한합니다. 정상 응답 뒤의 같은 요청 재호출·이미 다음 품질 요청에 편입된 옛 요청의 실행을 거부합니다. batch는 슬롯 수와 무관하게 통신 시도 한 건입니다.
+- `finish_generation_attempt`는 현재 소유권으로 최초 결과를 확정합니다. 기존 `GenerationResult`·문항 검증을 재사용해 요청 슬롯 전체를 중복 없이 성공/실패로 나눈 결과를 저장합니다. 부분 성공 문항도 원본 출력으로 보존하며 이후 문항 저장 서비스가 이어받을 수 있습니다. 결과 저장 자체가 문항 공개나 현재 출제 허가를 뜻하지 않습니다.
+- INVALID_OUTPUT/OUTPUT_TOO_LARGE는 응답 구조 검증 실패로 해당 요청 슬롯 전체의 품질 실패를 기록합니다. TIMEOUT/TRANSIENT_ERROR/RATE_LIMITED는 통신 실패이고 남은 시도에 한해 완료 DB 시각+2초/4초와 Retry-After 중 늦은 시각을 최소 재시도 시각으로 저장합니다. 아직 이르면 `GENERATION_RETRY_NOT_DUE`입니다. scheduler의 bounded jitter·job 반납/예약 시각 연결은 후속이며 이 시각보다 일찍 호출할 수는 없습니다. NOT_CONFIGURED/PERMANENT_ERROR와 대역 계약 오류는 같은 요청의 추가 시도를 막습니다.
+- 같은 상태·정규화 결과·오류 code/Retry-After의 재전송은 최초 완료 시각/결과를 그대로 반환합니다. 상충 결과는 `GENERATION_ATTEMPT_CONFLICT`입니다. 오래된 token·만료·복원 보류의 최초 결과는 거부하고 STARTED 이력과 사용한 번호를 보존합니다. 실제 비용/미확정 usage와 오래된 실행의 정산은 5단계에서 별도로 연결하며 미확정 시도를 무료로 단정하지 않습니다.
+
+예를 들어 요청 R1이 Q1/Q2를 한 번 호출해 Q1 성공·Q2 실패로 끝나면, R1의 결과와 Q1을 보존하고 Q2만 round=2의 R2로 등록합니다. 반면 R1의 통신 세 번이 모두 결과 없이 끝나면 R2로 한도를 초기화할 수 없습니다. 서버가 STARTED 직후 종료돼도 새 실행은 같은 R1과 입력으로 다음 통신 번호를 사용합니다.
+
+이 단계의 요청은 기존 명시적 SCRIPTED 계획만 사용합니다. BUDGET_UNAVAILABLE는 시도 결과로 기록하지 않으며, 비용 허용/예약 실패는 STARTED 이전의 호출 허가 단계에서 처리해야 합니다. 비용·설정·현재 지식/문항 gate·품질 추가 검사·스케줄링·작업 최종 상태/부분 공개·복원 재개는 후속 서비스 책임입니다. 기동·GET·새 FULL·설정 저장에 자동 등록/실행을 연결하지 않습니다. 읽기 함수는 미등록에 None을 반환하고 autoflush·자동 등록을 하지 않으며 비공개 snapshot을 브라우저 DTO로 내보내지 않습니다.
 
 ## 4. 날짜·생성·풀이 상태
 
@@ -745,6 +771,7 @@ API의 commit 직전에는 인증·현재 날짜·문항 상태를 다시 검사
 | 4-C-10 | replay 점유·갱신/반납·일관된 입력 snapshot 확보 | 동시 점유·만료/오래된 token 거부·읽기 격리·원래 입력/제외 결합 |
 | 4-C-11 | replay 계산·최종 게시 내부 서비스 | 연결 밖 계산·원본 version/지식 head/효력 대조·전체 게시 원자성·복원 보류 |
 | 4-D-1 | 생성 작업 ID별 점유·갱신/반납·만료 회수 내부 제어 | 동시 점유·오래된 실행 거부·자정/만료·원본/초안/재시도 시각·복원 보류·전체 rollback |
+| 4-D-2 | 생성 요청·슬롯별 품질 회차·호출 시도 영속화와 내부 기록 | 입력/ID·회수 후 한도·부분 성공·동시 등록·재전송/늦은 결과·migration/backup/rollback |
 | 4-D 후속 | 큐 실행기·생성 서비스와 Today GET/POST | 세션/job 유일성·job 없음 복구·두 탭·조회 무변경·부분/0문항·대역 생성과 공개 |
 | 4-E | 제출·MCQ/주관식 처리·replay 게시와 import 의존성 연결 | 멱등 제출·원본 우선 저장·미채점·지연 순서·무효화·source version 경쟁·늦은 결과 거부 |
 | 4-F | 퀴즈·결과·이력·학습 현황 UI | 실제 Chromium 풀이/새로고침·정답 비노출·실제 진입만 POST·오류/접근성·두 탭 |
