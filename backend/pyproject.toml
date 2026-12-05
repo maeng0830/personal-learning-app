@@ -27,7 +27,10 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
-markers = ["integration: requires an isolated PostgreSQL test database"]
+markers = [
+  "integration: requires an isolated PostgreSQL test database",
+  "fresh_database: requires an independent schema for DDL, revision changes, or migrations",
+]
 
 [tool.ruff]
 target-version = "py314"

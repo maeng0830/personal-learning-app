@@ -51,6 +51,7 @@ def add_sessions(engine):
             )
 
 
+@pytest.mark.fresh_database
 def test_initialization_is_singleton_and_persists(migrated_engine, migration_command):
     initialize_admin(migrated_engine, PASSWORD)
     original = credentials(migrated_engine)
@@ -81,6 +82,7 @@ def test_concurrent_initialization_has_exactly_one_winner(migrated_engine):
     assert PASSWORD_HASH.verify(winners[0], encoded)
 
 
+@pytest.mark.fresh_database
 def test_reset_replaces_hash_invalidates_all_sessions_and_preserves_business_data(migrated_engine):
     initialize_admin(migrated_engine, PASSWORD)
     original = credentials(migrated_engine)
@@ -110,6 +112,7 @@ def test_reset_without_admin_fails_without_creating_one(migrated_engine):
         assert session.get(AdminCredential, 1) is None
 
 
+@pytest.mark.fresh_database
 def test_failed_session_deletion_rolls_back_password_version_and_sessions(migrated_engine):
     initialize_admin(migrated_engine, PASSWORD)
     original = credentials(migrated_engine)

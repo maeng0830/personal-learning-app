@@ -619,6 +619,7 @@ def test_unexpected_file_error_is_sanitized_and_blocks_scope(
     assert "private-import-note" not in response.text + capsys.readouterr().out
 
 
+@pytest.mark.fresh_database
 def test_schema_rechecked_after_file_read_without_business_changes(
     import_client, migrated_engine, monkeypatch
 ):

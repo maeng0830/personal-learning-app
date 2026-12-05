@@ -24,6 +24,7 @@ def test_unversioned_database_is_not_ready_and_get_does_not_initialize(
         assert inspect(database_engine).get_table_names() == []
 
 
+@pytest.mark.fresh_database
 def test_migration_is_explicit_idempotent_and_readiness_is_read_only(
     database_settings, migrated_engine, migration_command, frontend_dist
 ):
