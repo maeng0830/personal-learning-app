@@ -3,18 +3,16 @@
 from collections import Counter
 from dataclasses import dataclass
 
-from sqlalchemy import select, text, update
+from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from personal_learning_app.db import require_transaction
-from personal_learning_app.knowledge_eligibility import claim_eligibility
+from personal_learning_app.knowledge_eligibility import claim_eligibility, lock_knowledge_state
 from personal_learning_app.knowledge_imports import KnowledgeImportError
 from personal_learning_app.knowledge_models import (
     KnowledgeClaim,
     KnowledgeClaimVersion,
-    KnowledgeScope,
-    KnowledgeVault,
 )
 from personal_learning_app.learning import LearningProjection, replay_learning
 from personal_learning_app.learning_models import (
@@ -145,14 +143,7 @@ def publish_learning_replay(session: Session, calculation: LearningReplayCalcula
     with session.no_autoflush:
         if session.new or session.deleted or any(session.is_modified(row) for row in session.dirty):
             raise QuizStorageError("PENDING_QUIZ_CHANGES")
-        # 새 Vault/scope 등록의 phantom을 막습니다. scope 테이블 잠금은 import와 교착합니다.
-        session.execute(text("LOCK TABLE knowledge_vaults IN SHARE MODE"))
-        session.scalars(
-            select(KnowledgeVault.vault_id).order_by(KnowledgeVault.vault_id).with_for_update()
-        ).all()
-        session.scalars(
-            select(KnowledgeScope.scope_key).order_by(KnowledgeScope.scope_key).with_for_update()
-        ).all()
+        lock_knowledge_state(session)
         control, job = _lock_replay(session, claim.job_id)
         _check_replay_execution(session, control, job, claim)
         if (
