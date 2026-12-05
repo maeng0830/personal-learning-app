@@ -1,10 +1,10 @@
 import os
-import subprocess
 import sys
 
 import pytest
+from database_support import DatabaseIsolationError, DatabasePreparation
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine
 
 from personal_learning_app.auth import initialize_admin
 from personal_learning_app.main import create_app
@@ -21,19 +21,41 @@ def database_settings():
     return settings
 
 
+@pytest.fixture(scope="session")
+def database_preparation():
+    return DatabasePreparation()
+
+
 @pytest.fixture
-def database_engine(database_settings):
+def database_engine(database_settings, database_preparation, migration_command, request):
     engine = create_engine(database_settings.database_url, hide_parameters=True)
-    with engine.begin() as connection:
-        connection.execute(text("DROP SCHEMA public CASCADE"))
-        connection.execute(text("CREATE SCHEMA public"))
+    migrated = "migrated_engine" in request.fixturenames
+    fresh = bool(request.node.get_closest_marker("fresh_database")) or not migrated
+    prepared = False
     try:
+        try:
+            database_preparation.start(engine, migration_command, fresh=fresh, migrated=migrated)
+            prepared = True
+        except Exception as error:
+            reason = (
+                str(error) if isinstance(error, DatabaseIsolationError) else type(error).__name__
+            )
+            pytest.exit(f"Database preparation failed ({reason}); refusing tests", 1)
         yield engine
     finally:
-        with engine.begin() as connection:
-            connection.execute(text("DROP SCHEMA public CASCADE"))
-            connection.execute(text("CREATE SCHEMA public"))
-        engine.dispose()
+        try:
+            if prepared:
+                try:
+                    database_preparation.finish(engine, fresh=fresh)
+                except Exception as error:
+                    reason = (
+                        str(error)
+                        if isinstance(error, DatabaseIsolationError)
+                        else type(error).__name__
+                    )
+                    pytest.exit(f"Database isolation failed ({reason}); refusing tests", 1)
+        finally:
+            engine.dispose()
 
 
 @pytest.fixture
@@ -50,8 +72,7 @@ def migration_command():
 
 
 @pytest.fixture
-def migrated_engine(database_engine, migration_command):
-    subprocess.run(migration_command, check=True, capture_output=True, text=True, timeout=45)
+def migrated_engine(database_engine):
     return database_engine
 
 

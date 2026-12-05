@@ -255,6 +255,7 @@ def test_missing_duplicate_or_wrong_origin_does_not_reserve_attempt(auth_client,
         assert session.get(LoginLimit, 1) is None
 
 
+@pytest.mark.fresh_database
 def test_schema_failure_blocks_auth_and_malformed_cookie_is_unauthenticated(
     auth_client, migrated_engine
 ):

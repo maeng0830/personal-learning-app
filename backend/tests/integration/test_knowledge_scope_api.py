@@ -368,6 +368,7 @@ def test_json_boundary_errors_are_safe(signed_in, migrated_engine, body, status,
     assert counts(migrated_engine) == (0, 0, 0)
 
 
+@pytest.mark.fresh_database
 def test_media_type_schema_and_database_failures(signed_in, migrated_engine, monkeypatch):
     assert_error(
         signed_in.post(PATH, content="private-note", headers={"Content-Type": "text/plain"}),
