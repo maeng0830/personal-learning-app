@@ -2,7 +2,7 @@
 
 이 문서는 검증된 지식을 **오늘의 문제 → 답변 저장 → 채점 → 숙련도·복습 일정 → 다음 출제**로 연결하는 4단계 설계 초안입니다. [아키텍처](../architecture.md)의 학습·인증·실행·비용 정책을 데이터, 상태 전이, API와 트랜잭션으로 구체화합니다. [지식 가져오기 설계](knowledge-sync.md)의 identity·불변 버전·출제 게이트를 재사용합니다.
 
-**기준일: 2026-12-05. 상태: 주요 정책 확정·순수 학습 계산·LLM 계약/대역과 학습 identity·세션/생성 작업·슬롯/비공개 문항/근거·답변 원본·주관식 채점 작업 등록/복원 보류·불변 채점 결과·학습 이벤트/version·replay 작업 등록/복원 보류 구현입니다.** 아래 8.4의 계산 코드, 2.1의 요청·출력 검증 및 개발·테스트 대역, 3.3의 Learning Unit·Recipe 저장, 3.4의 날짜별 세션·생성 작업 등록/조회와 복원 보류, 3.5의 슬롯·비공개 문항·전체 근거와 3.6의 답변 원본·접수 순번과 3.7의 주관식 채점 작업 등록/복원 보류와 3.8의 불변 채점 결과와 3.9의 학습 이벤트/version 저장과 3.10의 replay 작업 등록/복원 보류를 구현했습니다. 3.11의 학습 projection DB 저장 기반을 추가했으며, replay 실행·최종 게시와 퀴즈 API·작업 실행기·UI는 아직 미구현이며 아래 전체 흐름은 후속 구현을 포함합니다. 1~3단계에서 검증한 인증·지식 API와 구분합니다.
+**기준일: 2026-12-05. 상태: 주요 정책 확정·순수 학습 계산·LLM 계약/대역과 학습 identity·세션/생성 작업·슬롯/비공개 문항/근거·답변 원본·주관식 채점 작업 등록/복원 보류·불변 채점 결과·학습 이벤트/version·replay 작업 등록/복원 보류 구현입니다.** 아래 8.4의 계산 코드, 2.1의 요청·출력 검증 및 개발·테스트 대역, 3.3의 Learning Unit·Recipe 저장, 3.4의 날짜별 세션·생성 작업 등록/조회와 복원 보류, 3.5의 슬롯·비공개 문항·전체 근거와 3.6의 답변 원본·접수 순번과 3.7의 주관식 채점 작업 등록/복원 보류와 3.8의 불변 채점 결과와 3.9의 학습 이벤트/version 저장과 3.10의 replay 작업 등록/복원 보류를 구현했습니다. 3.11의 학습 projection DB 저장 기반과 3.12의 replay 점유/입력 확보를 추가했습니다. 실제 계산 실행·최종 게시와 퀴즈 API·작업 실행기·UI는 아직 미구현이며 아래 전체 흐름은 후속 구현을 포함합니다. 1~3단계에서 검증한 인증·지식 API와 구분합니다.
 
 전체 흐름은 다음과 같습니다.
 
@@ -281,6 +281,29 @@ migration은 세션/작업을 seed하지 않고 기술용 전역 행 하나만 `
 이 함수는 향후 최종 게시 서비스가 사용하는 내부 저장 primitive이며 API·실행기에서 직접 호출하지 않습니다. 입력의 전체성·지식 head·현재 효력, replay token/lease·epoch의 검사와 recovery 해제 승인은 후속 replay 서비스의 책임입니다. 해당 서비스는 지식 잠금부터 정해진 순서를 지키고 이 저장과 전체 게시 확정을 같은 트랜잭션으로 연결해야 합니다. 저장 함수를 단독 호출해 출제 보류를 해제하거나 계산·게시 완료로 표시하지 않습니다. 현재 출제 차단 계약은 그대로 유지합니다.
 
 전체 백업/격리 복원은 새 상태도 보존하고, 복원 준비·새 FULL은 값을 지우거나 최신으로 확정하지 않습니다. 복원된 값은 재계산/게시 검사를 통과하기 전까지 신뢰하지 않습니다. 실제 검증 결과는 구현 계획과 운영 문서에 기록합니다.
+
+### 3.12 replay 점유와 일관된 계산 입력 확보의 구현 계약
+
+4-C-10은 **등록된 작업 → 실행 점유 → 일관된 입력 확보 → 향후 계산/최종 게시** 중 점유와 입력 확보를 구현합니다. 기존 `learning_replay_jobs`의 target·token·lease·복구 epoch를 사용하며 새 migration·설정·운영 의존성을 추가하지 않습니다. 앱 기동·GET·폴링·새 FULL에 실행기를 자동 연결하지 않으며 이번 내부 함수 호출만으로 계산 결과나 출제 허가를 게시하지 않습니다.
+
+`claim_learning_replay(session, job_id)`는 호출자 소유의 명시적 루트 트랜잭션에서 `learning_control → job` 순서로 잠급니다. 정상 QUEUED/RETRY_WAIT의 다음 실행 시각이 됐거나 RUNNING의 lease가 만료된 경우, 현재 source version·복구 epoch와 등록된 모든 scope의 head 벡터를 고정해 새 UUID token과 DB 시각 기준 60초 lease를 발급합니다. claim 전후의 지식 변경은 이후 입력 읽기와 최종 게시에서 재검사하며 Vault/scope 쓰기 잠금을 뒤늦게 얻지 않습니다. 새 이벤트 등록은 종전처럼 기존 실행의 target·token·lease를 바꾸지 않습니다. 만료 회수나 반납 후의 새 claim은 같은 작업 ID에 새 token과 최신 target을 고정할 수 있습니다.
+
+- 유효 lease의 실행, 아직 이른 QUEUED/RETRY_WAIT와 최종 SUCCEEDED/FAILED/CANCELLED, 재계산 필요가 없는 작업은 None을 반환하고 변경하지 않습니다. 작업이 없으면 `JOB_NOT_FOUND`이며 자동 등록하지 않습니다.
+- 전역 복원 보류는 `RECOVERY_REQUIRED`, job/control epoch 불일치·비정상 보류 상태·미래 target은 `REPLAY_STATE_CONFLICT`로 거부합니다. 만료·재시작·새 FULL로 보류를 우회하지 않습니다.
+- `renew_learning_replay`는 같은 token/target/epoch와 유효한 기존 lease만 60초로 갱신합니다. `release_learning_replay`는 같은 소유권을 확인해 RETRY_WAIT로 반납하고 token/lease를 해제하며 target·다음 실행 시각·ID/생성 시각은 보존합니다. 다음 claim은 그 시각을 다시 검사합니다. 만료 RUNNING 회수에는 대기 상태의 예약 시각 대신 lease 만료를 사용합니다.
+- 점유는 발급한 새 lease, 갱신/반납은 기존 lease가 DML 뒤에도 만료되지 않았는지 DB 시각으로 확인합니다. 만료/교체는 `EXECUTION_REPLACED`이며 호출자는 오류 시 전체 rollback해야 합니다. 내부 commit은 하지 않습니다.
+
+반환하는 불변 `LearningReplayClaim`에는 job ID·token·target source·epoch·head 벡터가 있습니다. token은 기본 repr에서 숨깁니다. 벡터는 `(vault_id, scope_key, current_import_id)`를 안정 순서로 담으며 head가 없는 scope도 포함합니다. 단순하고 보수적인 전역 비교로서 다른 scope 추가/새 head도 입력 재확인을 요구할 수 있습니다. 이 ticket과 읽은 전체 이벤트를 DB에 중복 영속화하지 않습니다. 프로세스가 사라지면 기존 원본/작업을 보존하고 lease 만료 뒤 새 점유로 다시 읽습니다.
+
+[learning_replay_input.py](../../backend/src/personal_learning_app/learning_replay_input.py)의 `load_learning_replay_input(engine, claim)`은 별도의 PostgreSQL 연결에서 `REPEATABLE READ`·`READ ONLY` 트랜잭션을 직접 소유합니다. 첫 데이터 조회로 고정된 같은 snapshot에서 control·job·head와 전체 이벤트/응답/결과/문항을 읽습니다. token/target/epoch·그 조회 시점의 lease·전역 복원 보류를 확인하며 source나 head가 claim과 다르면 `REPLAY_INPUT_CHANGED`로 거부합니다. 다른 READ COMMITTED SELECT들을 조합하지 않습니다.
+
+이벤트는 기존 저장 검증을 재사용해 원래 응답·확정 결과·단위/Recipe·당시 파라미터/난도/확신도·접수 시각/순번과 대조합니다. source version 1~target의 연속성과 전체 수를 확인하고 응답당 GRADED 뒤 EXCLUDED를 하나의 최종 입력으로 결합합니다. EXCLUDED 뒤의 새 효력은 거부하며 미채점 점수를 0으로 바꾸지 않습니다. 같은 응답을 두 번 계산하지 않고 반환 tuple을 원래 접수 순번으로 정렬합니다. 영구 무효 문항에 제외 이벤트가 없거나 version이 누락되면 `LEARNING_EVENT_MISSING`, 재현 불가능하거나 불일치하는 입력은 `LEARNING_INPUT_INVALID`로 거부합니다. 임의 backfill·현재 설정 대입·과거 점수 변경을 하지 않습니다.
+
+읽기 결과 `LearningReplayInput`은 ticket·읽기 확인 DB 시각·불변 `LearningObservation` tuple만 포함합니다. 성공/오류 모두 연결/트랜잭션을 닫으며 ORM 객체·열린 연결·잠금을 반환하지 않습니다. 전체 replay CPU 계산은 이 함수 반환 뒤 기존 순수 계산기로 수행하는 후속 범위입니다.
+
+예를 들어 target=1을 읽는 동안 새 EXCLUDED 이벤트가 source=2로 commit돼도 읽기는 snapshot의 source=1·기존 원본을 함께 반환하며 source=1과 새 제외 상태를 섞지 않습니다. 같은 ticket으로 다음 읽기를 시작하면 변경을 거부합니다. **반환 직후에도 source/head·소유권/lease가 바뀔 수 있으므로 읽기 성공은 현재 게시 허가가 아닙니다.** 읽기 도중 다른 연결이 갱신한 lease를 과거 snapshot 값으로 다시 판정하지 않으며, 후속 최종 게시 서비스가 새 트랜잭션에서 현재 source/head·token/lease/epoch를 모두 재검사해야 합니다.
+
+이 단계는 저장된 제외 이력과 입력의 재현성을 확인합니다. scope의 일시적인 SYNCING/BLOCKED·비활성화만으로 과거 성공을 지우지 않으며, 현재 지식의 영구 효력 판정·import의 원자적 무효화 연결·알고리즘 실행·실패/REQUIRES_REVIEW 분류·최종 게시·작업 재개 CLI·HTTP/UI와 자동 실행기는 후속 범위입니다. 새 공개 경로에서 이 입력을 최신 학습 결과로 직접 사용하지 않습니다. 백업/격리 복원과 복원 보류는 기존 작업·원본 보존 계약을 유지합니다.
 
 ## 4. 날짜·생성·풀이 상태
 
@@ -680,7 +703,8 @@ API의 commit 직전에는 인증·현재 날짜·문항 상태를 다시 검사
 | 4-C-7 | 학습 이벤트와 source version·재계산 필요 표시 | 결과/이벤트 원자성·효과 중복 방지·원래 입력/접수 순서·복원 경쟁 |
 | 4-C-8 | replay 작업 원자적 등록·요청 병합·복원 보류 | 단일 미완료 작업·target/lease/backoff 보존·경쟁/rollback·복원 |
 | 4-C-9 | 단위/Recipe projection 저장·최소 내부 조회/교체 | 값/identity 검증·전체 교체 rollback·source 대조·미게시 유지·백업/복원 |
-| 4-C 후속 | replay 점유·일관된 입력/계산·최종 게시 기반 | 원본 version/지식 head 대조·전체 게시 원자성·복원 보류 |
+| 4-C-10 | replay 점유·갱신/반납·일관된 입력 snapshot 확보 | 동시 점유·만료/오래된 token 거부·읽기 격리·원래 입력/제외 결합 |
+| 4-C 후속 | replay 계산·최종 게시 기반 | 원본 version/지식 head 대조·전체 게시 원자성·복원 보류 |
 | 4-D | 영속 실행기·생성 서비스와 Today GET/POST | 세션/job 유일성·job 없음 복구·두 탭·조회 무변경·lease 회수·부분/0문항·대역 생성과 공개 |
 | 4-E | 제출·MCQ/주관식 처리·replay 게시와 import 의존성 연결 | 멱등 제출·원본 우선 저장·미채점·지연 순서·무효화·source version 경쟁·늦은 결과 거부 |
 | 4-F | 퀴즈·결과·이력·학습 현황 UI | 실제 Chromium 풀이/새로고침·정답 비노출·실제 진입만 POST·오류/접근성·두 탭 |
