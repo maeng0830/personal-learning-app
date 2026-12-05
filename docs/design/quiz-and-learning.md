@@ -2,7 +2,7 @@
 
 이 문서는 검증된 지식을 **오늘의 문제 → 답변 저장 → 채점 → 숙련도·복습 일정 → 다음 출제**로 연결하는 4단계 설계 초안입니다. [아키텍처](../architecture.md)의 학습·인증·실행·비용 정책을 데이터, 상태 전이, API와 트랜잭션으로 구체화합니다. [지식 가져오기 설계](knowledge-sync.md)의 identity·불변 버전·출제 게이트를 재사용합니다.
 
-**기준일: 2026-12-05. 상태: 주요 정책 확정·순수 학습 계산·LLM 계약/대역과 학습 identity·세션/생성 작업·슬롯/비공개 문항/근거·답변 원본·주관식 채점 작업 등록/복원 보류·불변 채점 결과·학습 이벤트/version·replay 작업 등록/복원 보류 구현입니다.** 아래 8.4의 계산 코드, 2.1의 요청·출력 검증 및 개발·테스트 대역, 3.3의 Learning Unit·Recipe 저장, 3.4의 날짜별 세션·생성 작업 등록/조회와 복원 보류, 3.5의 슬롯·비공개 문항·전체 근거와 3.6의 답변 원본·접수 순번과 3.7의 주관식 채점 작업 등록/복원 보류와 3.8의 불변 채점 결과와 3.9의 학습 이벤트/version 저장과 3.10의 replay 작업 등록/복원 보류를 구현했습니다. 3.11의 학습 projection DB 저장 기반과 3.12의 replay 점유/입력 확보를 추가했습니다. 실제 계산 실행·최종 게시와 퀴즈 API·작업 실행기·UI는 아직 미구현이며 아래 전체 흐름은 후속 구현을 포함합니다. 1~3단계에서 검증한 인증·지식 API와 구분합니다.
+**기준일: 2026-12-05. 상태: 주요 정책 확정·순수 학습 계산·LLM 계약/대역과 학습 identity·세션/생성 작업·슬롯/비공개 문항/근거·답변 원본·주관식 채점 작업 등록/복원 보류·불변 채점 결과·학습 이벤트/version·replay 작업 등록/복원 보류 구현입니다.** 아래 8.4의 계산 코드, 2.1의 요청·출력 검증 및 개발·테스트 대역, 3.3의 Learning Unit·Recipe 저장, 3.4의 날짜별 세션·생성 작업 등록/조회와 복원 보류, 3.5의 슬롯·비공개 문항·전체 근거와 3.6의 답변 원본·접수 순번과 3.7의 주관식 채점 작업 등록/복원 보류와 3.8의 불변 채점 결과와 3.9의 학습 이벤트/version 저장과 3.10의 replay 작업 등록/복원 보류를 구현했습니다. 3.11의 학습 projection DB 저장 기반·3.12의 replay 점유/입력 확보와 3.13의 전체 계산·최종 게시 내부 서비스를 추가했습니다. 퀴즈 API·자동 실행기·import 무효화·UI 연결은 아직 미구현이며 아래 전체 흐름은 후속 구현을 포함합니다. 1~3단계에서 검증한 인증·지식 API와 구분합니다.
 
 전체 흐름은 다음과 같습니다.
 
@@ -278,7 +278,7 @@ migration은 세션/작업을 seed하지 않고 기술용 전역 행 하나만 `
 
 저장 함수는 **`published_source_version`, `projection_rebuild_required`, 복구 보류와 replay 작업을 변경하지 않습니다.** 단위/Recipe 행의 version은 게시 완료를 뜻하지 않습니다. `get_learning_unit_state`·`get_recipe_state`는 저장된 값만 읽으며 초기화·자동 flush·계산·출제 허가를 수행하지 않습니다. 미flush 상태 변경을 원본과 섞지 않도록 기존 업무 상태 검사에 두 projection 모델을 포함하고 교체 시 pending insert/delete도 거부합니다.
 
-이 함수는 향후 최종 게시 서비스가 사용하는 내부 저장 primitive이며 API·실행기에서 직접 호출하지 않습니다. 입력의 전체성·지식 head·현재 효력, replay token/lease·epoch의 검사와 recovery 해제 승인은 후속 replay 서비스의 책임입니다. 해당 서비스는 지식 잠금부터 정해진 순서를 지키고 이 저장과 전체 게시 확정을 같은 트랜잭션으로 연결해야 합니다. 저장 함수를 단독 호출해 출제 보류를 해제하거나 계산·게시 완료로 표시하지 않습니다. 현재 출제 차단 계약은 그대로 유지합니다.
+이 함수는 3.13의 최종 게시 서비스가 사용하는 내부 저장 primitive이며 API·실행기에서 직접 호출하지 않습니다. 입력의 전체성·지식 head·현재 효력, replay token/lease·epoch 검사는 게시 서비스의 책임입니다. 해당 서비스는 지식 잠금부터 정해진 순서를 지키고 이 저장과 전체 게시 확정을 같은 트랜잭션으로 연결합니다. recovery 해제 승인은 별도 복구 재개 기능의 후속 범위입니다. 저장 함수를 단독 호출해 출제 보류를 해제하거나 계산·게시 완료로 표시하지 않습니다. 현재 출제 차단 계약은 그대로 유지합니다.
 
 전체 백업/격리 복원은 새 상태도 보존하고, 복원 준비·새 FULL은 값을 지우거나 최신으로 확정하지 않습니다. 복원된 값은 재계산/게시 검사를 통과하기 전까지 신뢰하지 않습니다. 실제 검증 결과는 구현 계획과 운영 문서에 기록합니다.
 
@@ -299,11 +299,33 @@ migration은 세션/작업을 seed하지 않고 기술용 전역 행 하나만 `
 
 이벤트는 기존 저장 검증을 재사용해 원래 응답·확정 결과·단위/Recipe·당시 파라미터/난도/확신도·접수 시각/순번과 대조합니다. source version 1~target의 연속성과 전체 수를 확인하고 응답당 GRADED 뒤 EXCLUDED를 하나의 최종 입력으로 결합합니다. EXCLUDED 뒤의 새 효력은 거부하며 미채점 점수를 0으로 바꾸지 않습니다. 같은 응답을 두 번 계산하지 않고 반환 tuple을 원래 접수 순번으로 정렬합니다. 영구 무효 문항에 제외 이벤트가 없거나 version이 누락되면 `LEARNING_EVENT_MISSING`, 재현 불가능하거나 불일치하는 입력은 `LEARNING_INPUT_INVALID`로 거부합니다. 임의 backfill·현재 설정 대입·과거 점수 변경을 하지 않습니다.
 
-읽기 결과 `LearningReplayInput`은 ticket·읽기 확인 DB 시각·불변 `LearningObservation` tuple만 포함합니다. 성공/오류 모두 연결/트랜잭션을 닫으며 ORM 객체·열린 연결·잠금을 반환하지 않습니다. 전체 replay CPU 계산은 이 함수 반환 뒤 기존 순수 계산기로 수행하는 후속 범위입니다.
+읽기 결과 `LearningReplayInput`은 ticket·읽기 확인 DB 시각·불변 `LearningObservation` tuple만 포함합니다. 성공/오류 모두 연결/트랜잭션을 닫으며 ORM 객체·열린 연결·잠금을 반환하지 않습니다. 전체 replay CPU 계산은 이 함수 반환 뒤 3.13의 서비스가 기존 순수 계산기로 수행합니다.
 
-예를 들어 target=1을 읽는 동안 새 EXCLUDED 이벤트가 source=2로 commit돼도 읽기는 snapshot의 source=1·기존 원본을 함께 반환하며 source=1과 새 제외 상태를 섞지 않습니다. 같은 ticket으로 다음 읽기를 시작하면 변경을 거부합니다. **반환 직후에도 source/head·소유권/lease가 바뀔 수 있으므로 읽기 성공은 현재 게시 허가가 아닙니다.** 읽기 도중 다른 연결이 갱신한 lease를 과거 snapshot 값으로 다시 판정하지 않으며, 후속 최종 게시 서비스가 새 트랜잭션에서 현재 source/head·token/lease/epoch를 모두 재검사해야 합니다.
+예를 들어 target=1을 읽는 동안 새 EXCLUDED 이벤트가 source=2로 commit돼도 읽기는 snapshot의 source=1·기존 원본을 함께 반환하며 source=1과 새 제외 상태를 섞지 않습니다. 같은 ticket으로 다음 읽기를 시작하면 변경을 거부합니다. **반환 직후에도 source/head·소유권/lease가 바뀔 수 있으므로 읽기 성공은 현재 게시 허가가 아닙니다.** 읽기 도중 다른 연결이 갱신한 lease를 과거 snapshot 값으로 다시 판정하지 않으며, 3.13의 최종 게시 서비스가 새 트랜잭션에서 현재 source/head·token/lease/epoch를 모두 재검사해야 합니다.
 
-이 단계는 저장된 제외 이력과 입력의 재현성을 확인합니다. scope의 일시적인 SYNCING/BLOCKED·비활성화만으로 과거 성공을 지우지 않으며, 현재 지식의 영구 효력 판정·import의 원자적 무효화 연결·알고리즘 실행·실패/REQUIRES_REVIEW 분류·최종 게시·작업 재개 CLI·HTTP/UI와 자동 실행기는 후속 범위입니다. 새 공개 경로에서 이 입력을 최신 학습 결과로 직접 사용하지 않습니다. 백업/격리 복원과 복원 보류는 기존 작업·원본 보존 계약을 유지합니다.
+이 단계는 저장된 제외 이력과 입력의 재현성을 확인합니다. scope의 일시적인 SYNCING/BLOCKED·비활성화만으로 과거 성공을 지우지 않으며, 현재 지식 대조·알고리즘 실행·최종 게시는 3.13에서 연결합니다. import의 원자적 무효화 연결·실패/REQUIRES_REVIEW 분류·작업 재개 CLI·HTTP/UI와 자동 실행기는 후속 범위입니다. 새 공개 경로에서 이 입력을 최신 학습 결과로 직접 사용하지 않습니다. 백업/격리 복원과 복원 보류는 기존 작업·원본 보존 계약을 유지합니다.
+
+### 3.13 replay 계산과 최종 게시의 구현 계약
+
+4-C-11은 **점유 → 일관된 원본 읽기 → 연결 밖의 전체 계산 → 최신 조건 검사 → 원자적 게시**를 내부 서비스로 연결합니다. 목적은 지연 채점·제외 이후의 숙련도와 복습 일정·공유 Recipe를 원래 접수 순서로 재계산하고, 오래된 실행이나 일부만 저장된 결과가 최신 상태가 되지 않도록 하는 것입니다. 새 migration·외부 호출·설정을 추가하지 않습니다.
+
+[learning_replay_publication.py](../../backend/src/personal_learning_app/learning_replay_publication.py)의 `calculate_learning_replay(engine, claim)`은 기존 읽기 전용 snapshot 함수를 호출하고 연결이 반환된 다음 `replay_learning`을 실행합니다. 불변 `LearningReplayCalculation`은 입력 snapshot과 계산 결과를 함께 전달합니다. 계산 중에는 전역 잠금·DB 연결을 점유하지 않으며 결과를 DB에 중간 저장하지 않습니다. 프로세스가 종료되면 원본과 작업을 보존하고 lease 회수 후 다시 계산합니다.
+
+`publish_learning_replay(session, calculation)`은 **이 서비스가 만든 계산 객체만 받는 내부 함수**이며 클라이언트가 제공하는 projection을 접수하는 API가 아닙니다. 결과의 기존 형식·범위 검사와 입력의 유효 응답에 대한 단위별/Recipe별 수량 대조를 잠금 전에 수행합니다. 이 대조는 임의 결과의 수학적 진위를 인증하는 기능이 아니며, 계산 입력과 결과를 다른 실행의 값으로 조립하지 않아야 합니다. 전체 순수 계산을 게시 잠금 안에서 다시 실행하지 않습니다.
+
+호출자는 별도의 명시적 루트 트랜잭션을 열고 이 함수와 즉시 commit만 수행합니다. 미flush insert/delete/실제 변경이 있으면 `PENDING_QUIZ_CHANGES`로 거부합니다. scope 등록·import·다른 업무 쓰기를 같은 게시 트랜잭션에 앞서 섞지 않습니다. 잠금과 검사는 다음 순서를 따릅니다.
+
+1. `knowledge_vaults` 등록 테이블의 SHARE 잠금으로 새로운 Vault/scope 등록을 잠시 막습니다. 기존 Vault도 등록 코드가 이 테이블에 INSERT ON CONFLICT를 수행하므로 scope 추가의 phantom까지 차단합니다. 전역 head 벡터 검사 중 등록이 빠지는 것을 막는 초기 전역 replay의 비용이며, CPU 계산 시간에는 잡지 않습니다. `knowledge_scopes` 테이블의 SHARE 잠금은 쓰지 않습니다. import가 Vault 행을 잡고 scope를 쓰는 순서와 교착할 수 있기 때문입니다.
+2. 전체 Vault 행을 안정 ID 순서, scope 행을 별칭 순서로 잠그고 `learning_control → replay job`을 잠급니다. import·scope 설정 변경·복원 준비와 같은 순서를 유지합니다.
+3. 현재 RUNNING/token/target/lease/recovery epoch와 전역 복원 보류를 확인합니다. 현재 source version과 전체 scope head 벡터가 입력 ticket과 다르면 `REPLAY_INPUT_CHANGED`로 거부합니다. 등록된 다른 scope의 변경도 재계산을 요구하는 보수적 전역 비교입니다.
+4. 계산에 기여하는 각 응답의 모든 고정 핵심 Claim을 원본 snapshot과 대조하고 현재 지식의 내용 hash·개념/Vault identity·검증·차단을 확인합니다. 동일 내용의 새 FULL·정상 재검증 revision은 허용합니다. scope의 일시적인 차단·비활성화와 시간 경과에 따른 근거 만료는 이미 수락한 학습 효과를 철회하지 않으므로 새 출제 게이트의 해당 사유만 무시합니다. 현재 출제 허용 상태를 바꾸지는 않습니다.
+5. 전체 단위/Recipe 상태를 교체하고 `published_source_version=target`, `projection_rebuild_required=false`, job의 SUCCEEDED와 token/lease 해제를 같은 트랜잭션에 기록합니다. DML 뒤에도 기존 lease가 유효한지 DB 시각으로 확인합니다. source version·접수 순번·원본 점수/응답/이벤트·작업 ID/다음 실행 시각·recovery_required는 변경하지 않습니다.
+
+현재 내용 변경·Claim 제거·검증 철회·차단 또는 고정 근거 손상으로 과거 효력을 확정할 수 없으면 `REPLAY_KNOWLEDGE_PENDING`으로 **게시만 보류**합니다. 기존 projection과 원본을 보존하며, 이 함수가 임의로 응답을 제외하거나 EXCLUDED 이벤트를 생성하지 않습니다. import와 문항 무효화·EXCLUDED의 원자적 연결은 4-E에서 구현합니다. 이미 EXCLUDED된 응답은 재계산에서 제외하며 현재 지식이 회복돼도 부활시키지 않습니다.
+
+예를 들어 source=1의 계산 도중 제외 이벤트로 source=2가 되면 이전 계산의 게시는 실패하고 기존 미완료 job과 필요 표시가 남습니다. 소유권이 유효하면 기존 반납 함수로 RETRY_WAIT에 돌린 뒤 같은 job을 최신 target으로 다시 점유·계산할 수 있습니다. 만료 실행은 새 점유자가 회수하며 오래된 token의 반납·게시를 거부합니다. source=2의 전부 제외된 빈 결과도 정상 게시하여 두 projection을 함께 비웁니다.
+
+함수는 내부 commit·예외 무시·자동 재시도를 하지 않습니다. 오류나 commit 실패 시 호출자가 전체 rollback해야 하며 두 projection·게시 version·작업 종료가 일부만 남아서는 안 됩니다. 자동 실행/실패 분류·재시도 일정·복원 재개 CLI·API/UI 연결은 후속 범위입니다. 복원 준비는 게시 값을 보존하되 다시 계산 보류로 두고 완료된 replay job을 재개하지 않습니다. 새 FULL·계산 성공만으로 전역 복원 보류를 해제하지 않습니다.
 
 ## 4. 날짜·생성·풀이 상태
 
@@ -704,7 +726,7 @@ API의 commit 직전에는 인증·현재 날짜·문항 상태를 다시 검사
 | 4-C-8 | replay 작업 원자적 등록·요청 병합·복원 보류 | 단일 미완료 작업·target/lease/backoff 보존·경쟁/rollback·복원 |
 | 4-C-9 | 단위/Recipe projection 저장·최소 내부 조회/교체 | 값/identity 검증·전체 교체 rollback·source 대조·미게시 유지·백업/복원 |
 | 4-C-10 | replay 점유·갱신/반납·일관된 입력 snapshot 확보 | 동시 점유·만료/오래된 token 거부·읽기 격리·원래 입력/제외 결합 |
-| 4-C 후속 | replay 계산·최종 게시 기반 | 원본 version/지식 head 대조·전체 게시 원자성·복원 보류 |
+| 4-C-11 | replay 계산·최종 게시 내부 서비스 | 연결 밖 계산·원본 version/지식 head/효력 대조·전체 게시 원자성·복원 보류 |
 | 4-D | 영속 실행기·생성 서비스와 Today GET/POST | 세션/job 유일성·job 없음 복구·두 탭·조회 무변경·lease 회수·부분/0문항·대역 생성과 공개 |
 | 4-E | 제출·MCQ/주관식 처리·replay 게시와 import 의존성 연결 | 멱등 제출·원본 우선 저장·미채점·지연 순서·무효화·source version 경쟁·늦은 결과 거부 |
 | 4-F | 퀴즈·결과·이력·학습 현황 UI | 실제 Chromium 풀이/새로고침·정답 비노출·실제 진입만 POST·오류/접근성·두 탭 |
