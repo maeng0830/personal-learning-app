@@ -11,6 +11,9 @@ from sqlalchemy.orm import Session
 from personal_learning_app.db import require_transaction
 from personal_learning_app.learning_models import (
     DailySession,
+    GenerationAttempt,
+    GenerationRequest,
+    GenerationRequestSlot,
     GradingJob,
     GradingOutcome,
     LearningControl,
@@ -60,6 +63,9 @@ def _require_flushed_quiz_state(session: Session) -> None:
             (
                 LearningControl,
                 DailySession,
+                GenerationAttempt,
+                GenerationRequest,
+                GenerationRequestSlot,
                 QuizGenerationJob,
                 QuizSlot,
                 QuizItem,

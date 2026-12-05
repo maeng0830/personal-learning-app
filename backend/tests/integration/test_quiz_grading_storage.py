@@ -413,14 +413,7 @@ def test_migration_preserves_existing_response_history(database_engine, migratio
         assert connection.scalar(select(func.count()).select_from(GradingJob)) == 0
     before = database_state(database_engine)
     existing["learning_control"][0].update(source_version=0, published_source_version=0)
-    assert before == existing | {
-        "grading_jobs": [],
-        "grading_outcomes": [],
-        "learning_events": [],
-        "learning_replay_jobs": [],
-        "learning_unit_states": [],
-        "recipe_states": [],
-    }
+    assert before == existing | {name: [] for name in Base.metadata.tables.keys() - existing.keys()}
     subprocess.run(
         migration_command[:-2] + ["downgrade", "0009_quiz_responses"],
         check=True,

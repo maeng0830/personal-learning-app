@@ -42,7 +42,7 @@ initialize_admin(database.engine, "recovery-test-original-password")
 sys.path[:0] = ["tests", "tests/integration"]
 helpers = runpy.run_path("tests/integration/test_knowledge_recovery.py")
 helpers["seed_restore_data"](database.engine, include_outcomes=True, include_events=True,
-                           include_projection=True)
+                           include_projection=True, include_generation_requests=True)
 # 저장만 된 결과를 실제 replay 서비스로 게시한 뒤 백업합니다.
 with Session(database.engine) as session, session.begin():
     job_id = session.execute(text(
@@ -92,6 +92,7 @@ from personal_learning_app.learning_storage import get_learning_unit, get_genera
 from personal_learning_app.learning_models import (
     GradingJob, GradingOutcome, LearningControl, LearningEvent, LearningReplayJob,
     QuizGenerationJob, QuizItem, QuizResponse, LearningUnitState, RecipeState,
+    GenerationRequest, GenerationRequestSlot, GenerationAttempt,
 )
 from personal_learning_app.quiz_item_storage import get_generation_slots, get_quiz_item
 from personal_learning_app.quiz_storage import get_daily_generation
@@ -122,8 +123,8 @@ with Session(database.engine) as session, session.begin():
     assert unit.id == UUID(int=4001) and recipe.id == UUID(int=4002)
     assert unit.created_at.utcoffset().total_seconds() == 0
     assert recipe.created_at.utcoffset().total_seconds() == 0
-    assert session.execute(text("SELECT count(*) FROM learning_units")).scalar_one() == 1
-    assert session.execute(text("SELECT count(*) FROM generation_recipes")).scalar_one() == 2
+    assert session.execute(text("SELECT count(*) FROM learning_units")).scalar_one() == 2
+    assert session.execute(text("SELECT count(*) FROM generation_recipes")).scalar_one() == 3
     job = session.get(QuizGenerationJob, UUID(int=5002))
     assert job.status == "RUNNING" and job.execution_token == UUID(int=5003)
     assert job.lease_expires_at is not None and job.next_run_at > job.created_at
@@ -145,7 +146,26 @@ with Session(database.engine) as session, session.begin():
         {"id": UUID(int=5001)}).scalar_one()
     assert get_daily_generation(session, daily).job.id == job.id
     slots = get_generation_slots(session, job.id)
-    assert len(slots) == 1 and slots[0].status == "VALIDATED"
+    assert len(slots) == 2 and slots[0].status == "VALIDATED" and slots[1].status == "GENERATING"
+    for request_id, attempt_id, slot_no, status in (
+        (9001,9002,1,"RESPONDED"), (9003,9004,2,"STARTED"),
+    ):
+        request = session.get(GenerationRequest, UUID(int=request_id))
+        attempt = session.get(GenerationAttempt, UUID(int=attempt_id))
+        assert request.job_id == job.id
+        assert request.input_snapshot["request_id"] == str(request.id)
+        assert request.input_snapshot["slots"] == [job.input_snapshot["slots"][slot_no-1]]
+        link = session.scalar(select(GenerationRequestSlot).where(
+            GenerationRequestSlot.request_id == request.id))
+        assert link.slot_id == slots[slot_no-1].id and link.quality_round == 1
+        assert attempt.request_id == request.id and attempt.attempt_no == 1
+        assert attempt.status == status
+        assert attempt.execution_token == UUID(int=5003) and attempt.recovery_epoch is None
+        if status == "RESPONDED":
+            assert attempt.finished_at >= attempt.started_at
+            assert attempt.result["items"][0]["slot_no"] == 1 and not attempt.result["failures"]
+        else:
+            assert attempt.finished_at is attempt.result is attempt.error_code is None
     item_id = session.scalar(select(QuizItem.id).where(QuizItem.slot_id == slots[0].id))
     stored = get_quiz_item(session, item_id)
     assert stored.item.data["correct_choice_id"] == "A" and stored.item.version == 1
@@ -238,6 +258,7 @@ with Session(database.engine) as session:
         KnowledgeImportToken.token_hash == sha256(helpers["SECRET"].encode()).digest()))
 assert revoke_import_token(database.engine, identifier)
 value = helpers["document"](43)
+value["concepts"][0]["learning_objectives"].append("UNDERSTAND")
 value["claims"][0]["verification"].update(revision=2, status="CONTRADICTED",
     record_id="verification:demo:ready-only:2")
 with Session(database.engine) as session, session.begin():
@@ -332,6 +353,7 @@ with tempfile.TemporaryDirectory() as directory:
             require_import_token(session, token, "knowledge")
             ticket = start_import(session, f"knowledge-r{revision}")
         value = helpers["document"](revision)
+        value["concepts"][0]["learning_objectives"].append("UNDERSTAND")
         if revision == 44:
             value["claims"][0]["verification"].update(revision=2, status="CONTRADICTED",
                 record_id="verification:demo:ready-only:2")
@@ -374,6 +396,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert artifacts_after["learning_replay_jobs"] == artifacts_before["learning_replay_jobs"]
     assert artifacts_after["learning_unit_states"] == artifacts_before["learning_unit_states"]
     assert artifacts_after["recipe_states"] == artifacts_before["recipe_states"]
+    for name in ("generation_requests", "generation_request_slots", "generation_attempts"):
+        assert artifacts_after[name] == artifacts_before[name]
 database.engine.dispose()
 """
 

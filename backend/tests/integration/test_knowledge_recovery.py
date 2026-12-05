@@ -36,6 +36,7 @@ from personal_learning_app.knowledge_models import (
 )
 from personal_learning_app.learning import LearningObservation, replay_learning
 from personal_learning_app.learning_event_storage import _record_learning_event
+from personal_learning_app.learning_llm import GenerationResult, validate_slot_item
 from personal_learning_app.learning_models import (
     Base,
     DailySession,
@@ -54,6 +55,12 @@ from personal_learning_app.learning_models import (
 )
 from personal_learning_app.learning_projection_storage import replace_learning_projection
 from personal_learning_app.quiz import session_window
+from personal_learning_app.quiz_generation_execution import GenerationExecutionClaim
+from personal_learning_app.quiz_generation_requests import (
+    begin_generation_attempt,
+    finish_generation_attempt,
+    register_generation_request,
+)
 from personal_learning_app.quiz_grading_storage import _new_plan
 from personal_learning_app.quiz_item_storage import ensure_generation_slots, store_generated_item
 from personal_learning_app.quiz_outcome_storage import _outcome_values
@@ -93,6 +100,7 @@ def seed_restore_data(
     include_outcomes=False,
     include_events=False,
     include_projection=False,
+    include_generation_requests=False,
 ):
     """가짜 지식·여러 동기화 상태·폐기 전후 토큰을 실제 백업 검증에서도 재사용합니다."""
     for key in ("knowledge", "disabled", "empty", "broken", "reading"):
@@ -110,6 +118,8 @@ def seed_restore_data(
             value.update(
                 manifest_id=f"{key}-r42", scope_id=mapping.scope_id, vault_id=mapping.vault_id
             )
+            if key == "knowledge" and include_generation_requests:
+                value["concepts"][0]["learning_objectives"].append("UNDERSTAND")
             with Session(engine) as session, session.begin():
                 ticket = start_import(session, value["manifest_id"])
             validated = parse_export(
@@ -170,6 +180,16 @@ def seed_restore_data(
         plan = generation_plan(
             now, import_id=session.get(KnowledgeScope, "knowledge").current_import_id
         )
+        if include_generation_requests:
+            first = plan.slots[0]
+            second = first.model_copy(
+                update={
+                    "slot_no": 2,
+                    "unit": first.unit.model_copy(update={"objective": "UNDERSTAND"}),
+                    "recipe": first.recipe.model_copy(update={"objective": "UNDERSTAND"}),
+                }
+            )
+            plan = plan.model_copy(update={"slots": (first, second)})
         day, end = session_window(now)
         session.add_all(
             [
@@ -193,6 +213,22 @@ def seed_restore_data(
         )
         session.flush()
         ensure_generation_slots(session, UUID(int=5002))
+        if include_generation_requests:
+            owner = GenerationExecutionClaim(UUID(int=5002), UUID(int=5003), None)
+            request = register_generation_request(session, owner, UUID(int=9001), (1,))
+            begin_generation_attempt(session, owner, request.request_id, UUID(int=9002))
+            finish_generation_attempt(
+                session,
+                owner,
+                UUID(int=9002),
+                GenerationResult(
+                    items=(validate_slot_item(request.slots[0], generated_item()),),
+                    failures=(),
+                    usage=None,
+                ),
+            )
+            register_generation_request(session, owner, UUID(int=9003), (2,))
+            begin_generation_attempt(session, owner, UUID(int=9003), UUID(int=9004))
         stored = store_generated_item(
             session,
             UUID(int=5002),
