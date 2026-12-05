@@ -41,6 +41,7 @@ from personal_learning_app.learning_models import (
     GradingJob,
     GradingOutcome,
     LearningControl,
+    LearningReplayJob,
     LearningUnit,
     QuizGenerationJob,
     QuizItem,
@@ -430,6 +431,13 @@ def seed_restore_data(
                     session.get(GradingOutcome, UUID(int=7007)),
                     "GRADED",
                 )
+                replay = session.scalar(select(LearningReplayJob))
+                replay.status = "RUNNING"
+                replay.target_source_version = 1
+                replay.execution_token = UUID(int=8001)
+                replay.lease_expires_at = now + timedelta(minutes=2)
+                replay.next_run_at = now + timedelta(minutes=10)
+                session.flush()
 
 
 def assert_prepared_preserves_data(before, after):
@@ -464,7 +472,7 @@ def assert_prepared_preserves_data(before, after):
                 )
                 for row in rows
             ]
-        elif name in {"quiz_generation_jobs", "grading_jobs"}:
+        elif name in {"quiz_generation_jobs", "grading_jobs", "learning_replay_jobs"}:
             assert after[name] == [
                 row
                 | (
@@ -522,6 +530,7 @@ def test_preparation_is_atomic_repeatable_and_preserves_every_other_field(
         "blocked_scopes": 5,
         "blocked_generation_jobs": 1,
         "blocked_grading_jobs": 1,
+        "blocked_replay_jobs": 0,
     }
     after = database_state(migrated_engine)
     assert_prepared_preserves_data(before, after)
@@ -530,6 +539,7 @@ def test_preparation_is_atomic_repeatable_and_preserves_every_other_field(
         "blocked_scopes": 5,
         "blocked_generation_jobs": 0,
         "blocked_grading_jobs": 0,
+        "blocked_replay_jobs": 0,
     }
     assert database_state(migrated_engine) == after
 
@@ -541,6 +551,7 @@ def test_empty_database_without_admin_can_be_prepared(migrated_engine):
         "blocked_scopes": 0,
         "blocked_generation_jobs": 0,
         "blocked_grading_jobs": 0,
+        "blocked_replay_jobs": 0,
     }
     assert_prepared_preserves_data(before, database_state(migrated_engine))
 

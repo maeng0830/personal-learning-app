@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from personal_learning_app.auth import AdminCredential
 from personal_learning_app.db import Database
 from personal_learning_app.knowledge_models import KnowledgeImportToken, KnowledgeScope
+from personal_learning_app.learning_replay_storage import prepare_replay_restore
 from personal_learning_app.quiz_grading_storage import prepare_grading_restore
 from personal_learning_app.quiz_storage import prepare_generation_restore
 from personal_learning_app.settings import load_settings
@@ -40,11 +41,13 @@ def prepare_restore(engine: Engine) -> dict[str, int]:
         ).rowcount
         jobs = prepare_generation_restore(session)
         grading_jobs = prepare_grading_restore(session)
+        replay_jobs = prepare_replay_restore(session)
     return {
         "revoked_tokens": tokens,
         "blocked_scopes": scopes,
         "blocked_generation_jobs": jobs,
         "blocked_grading_jobs": grading_jobs,
+        "blocked_replay_jobs": replay_jobs,
     }
 
 
@@ -77,7 +80,8 @@ def main(argv: list[str] | None = None) -> int:
             f"복원 준비 완료: 토큰 {result['revoked_tokens']}개 폐기, "
             f"scope {result['blocked_scopes']}개 차단, "
             f"생성 작업 {result['blocked_generation_jobs']}개·"
-            f"채점 작업 {result['blocked_grading_jobs']}개 보류."
+            f"채점 작업 {result['blocked_grading_jobs']}개·"
+            f"재계산 작업 {result['blocked_replay_jobs']}개 보류."
         )
         print("앱 시작 전 관리자 비밀번호를 재설정하고 필요한 토큰만 새로 발급해 주세요.")
         print("각 scope는 최신 상태를 내보낸 새 revision의 FULL을 가져와야 차단이 해제됩니다.")

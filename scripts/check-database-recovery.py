@@ -56,7 +56,7 @@ from personal_learning_app.knowledge_eligibility import claim_eligibility
 from personal_learning_app.learning import LearningUnitKey, RecipeKey
 from personal_learning_app.learning_storage import get_learning_unit, get_generation_recipe
 from personal_learning_app.learning_models import (
-    GradingJob, GradingOutcome, LearningControl, LearningEvent,
+    GradingJob, GradingOutcome, LearningControl, LearningEvent, LearningReplayJob,
     QuizGenerationJob, QuizItem, QuizResponse,
 )
 from personal_learning_app.quiz_item_storage import get_generation_slots, get_quiz_item
@@ -139,6 +139,11 @@ with Session(database.engine) as session, session.begin():
     assert learning_event.receipt_seq == 1
     assert learning_event.data["observation"]["score"] == 0
     assert learning_event.data["observation"]["valid"] is True
+    replay = session.scalar(select(LearningReplayJob))
+    assert replay.status == "RUNNING" and replay.target_source_version == 1
+    assert replay.execution_token == UUID(int=8001) and replay.lease_expires_at is not None
+    assert replay.next_run_at > replay.created_at
+    assert replay.recovery_epoch is replay.recovery_previous_status is None
     assert stored.claims[0].claim_snapshot == job.input_snapshot["slots"][0]["claims"][0]["claim"]
     try:
         require_import_token(session, "pla_import_" + "R" * 43, "knowledge")
@@ -300,6 +305,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert artifacts_after["grading_jobs"] == artifacts_before["grading_jobs"]
     assert artifacts_after["grading_outcomes"] == artifacts_before["grading_outcomes"]
     assert artifacts_after["learning_events"] == artifacts_before["learning_events"]
+    assert artifacts_after["learning_replay_jobs"] == artifacts_before["learning_replay_jobs"]
 database.engine.dispose()
 """
 

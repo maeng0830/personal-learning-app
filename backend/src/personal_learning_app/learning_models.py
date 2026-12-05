@@ -12,6 +12,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Integer,
     SmallInteger,
     Text,
@@ -463,4 +464,57 @@ class LearningEvent(Base):
     unit_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("learning_units.id"))
     recipe_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("generation_recipes.id"))
     data: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class LearningReplayJob(Base):
+    __tablename__ = "learning_replay_jobs"
+    __table_args__ = (
+        Index(
+            "learning_replay_jobs_active",
+            text("(true)"),
+            unique=True,
+            postgresql_where=text(
+                "status IN ('QUEUED','RUNNING','RETRY_WAIT','BLOCKED_BY_RECOVERY')"
+            ),
+        ),
+        CheckConstraint(
+            "status IN ('QUEUED','RUNNING','RETRY_WAIT','BLOCKED_BY_RECOVERY',"
+            "'SUCCEEDED','FAILED','CANCELLED')",
+            name="learning_replay_jobs_status",
+        ),
+        CheckConstraint(
+            "target_source_version IS NULL OR target_source_version >= 0",
+            name="learning_replay_jobs_target",
+        ),
+        CheckConstraint(
+            "(status = 'RUNNING' AND execution_token IS NOT NULL AND lease_expires_at IS NOT NULL "
+            "AND target_source_version IS NOT NULL) OR (status <> 'RUNNING' "
+            "AND execution_token IS NULL AND lease_expires_at IS NULL)",
+            name="learning_replay_jobs_lease",
+        ),
+        CheckConstraint(
+            "(status = 'BLOCKED_BY_RECOVERY' AND recovery_epoch IS NOT NULL "
+            "AND recovery_previous_status IS NOT NULL "
+            "AND recovery_previous_status IN ('QUEUED','RUNNING','RETRY_WAIT') "
+            "AND (recovery_previous_status <> 'RUNNING' OR target_source_version IS NOT NULL)) "
+            "OR (status <> 'BLOCKED_BY_RECOVERY' AND recovery_previous_status IS NULL)",
+            name="learning_replay_jobs_recovery",
+        ),
+        CheckConstraint(
+            "status <> 'SUCCEEDED' OR target_source_version IS NOT NULL",
+            name="learning_replay_jobs_success",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    status: Mapped[str] = mapped_column(Text, server_default=text("'QUEUED'"))
+    target_source_version: Mapped[int | None] = mapped_column(BigInteger)
+    execution_token: Mapped[UUID | None] = mapped_column(Uuid)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_run_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    recovery_epoch: Mapped[UUID | None] = mapped_column(Uuid)
+    recovery_previous_status: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
