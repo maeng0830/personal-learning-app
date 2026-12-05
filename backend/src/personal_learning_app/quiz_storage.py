@@ -15,6 +15,7 @@ from personal_learning_app.learning_models import (
     GradingOutcome,
     LearningControl,
     LearningEvent,
+    LearningReplayJob,
     QuizGenerationJob,
     QuizItem,
     QuizItemClaim,
@@ -65,6 +66,7 @@ def _require_flushed_quiz_state(session: Session) -> None:
                 GradingJob,
                 GradingOutcome,
                 LearningEvent,
+                LearningReplayJob,
             ),
         )
         and session.is_modified(row, include_collections=False)

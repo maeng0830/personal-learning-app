@@ -520,7 +520,10 @@ def test_migration_preserves_old_results_without_automatic_events(
     for _ in range(2):
         subprocess.run(migration_command, check=True, capture_output=True)
     before["learning_control"][0].update(source_version=0, published_source_version=0)
-    assert database_state(database_engine) == before | {"learning_events": []}
+    assert database_state(database_engine) == before | {
+        "learning_events": [],
+        "learning_replay_jobs": [],
+    }
     with database_engine.connect() as connection:
         assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []
 

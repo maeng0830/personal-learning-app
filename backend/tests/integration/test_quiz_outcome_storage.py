@@ -471,6 +471,7 @@ def test_migration_preserves_existing_history_without_grading_it(
     assert database_state(database_engine) == existing | {
         "grading_outcomes": [],
         "learning_events": [],
+        "learning_replay_jobs": [],
     }
     with database_engine.connect() as connection:
         assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []

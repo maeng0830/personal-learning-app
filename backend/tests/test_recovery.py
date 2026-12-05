@@ -22,6 +22,7 @@ def terminal(monkeypatch):
                 "blocked_scopes": 3,
                 "blocked_generation_jobs": 1,
                 "blocked_grading_jobs": 1,
+                "blocked_replay_jobs": 1,
             }
         )
         monkeypatch.setattr(recovery, "prepare_restore", prepare)
@@ -96,10 +97,10 @@ def test_database_failure_never_reports_success(terminal, monkeypatch, capsys):
     database.engine.dispose.assert_called_once()
 
 
-def test_success_reports_both_job_counts(terminal, monkeypatch, capsys):
+def test_success_reports_all_job_counts(terminal, monkeypatch, capsys):
     database, prepare = terminal()
     monkeypatch.setattr("builtins.input", lambda _: "RESTORE")
     assert recovery.main(["prepare-restore"]) == 0
     prepare.assert_called_once_with(database.engine)
-    assert "생성 작업 1개·채점 작업 1개 보류" in capsys.readouterr().out
+    assert "생성 작업 1개·채점 작업 1개·재계산 작업 1개 보류" in capsys.readouterr().out
     database.engine.dispose.assert_called_once()

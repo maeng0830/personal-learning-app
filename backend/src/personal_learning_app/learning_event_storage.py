@@ -11,6 +11,10 @@ from sqlalchemy.orm import Session
 from personal_learning_app.db import require_transaction
 from personal_learning_app.learning import LearningObservation
 from personal_learning_app.learning_models import LearningControl, LearningEvent, QuizItem, QuizSlot
+from personal_learning_app.learning_replay_storage import (
+    _request_learning_replay,
+    _require_learning_replay,
+)
 from personal_learning_app.learning_storage import get_generation_recipe, get_learning_unit
 from personal_learning_app.quiz_storage import (
     QuizStorageError,
@@ -115,6 +119,7 @@ def _record_learning_event(session, response, outcome, event_type, *, create=Tru
         if existing is not None:
             if any(getattr(existing, key) != value for key, value in values.items()):
                 raise QuizStorageError("LEARNING_EVENT_CONFLICT")
+            _require_learning_replay(session, existing.source_version)
             return existing
         if not create:
             raise QuizStorageError("LEARNING_EVENT_MISSING")
@@ -131,4 +136,5 @@ def _record_learning_event(session, response, outcome, event_type, *, create=Tru
             .where(LearningControl.id == 1)
             .values(source_version=version, projection_rebuild_required=True)
         )
+        _request_learning_replay(session)
         return event

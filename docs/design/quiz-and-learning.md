@@ -2,7 +2,7 @@
 
 이 문서는 검증된 지식을 **오늘의 문제 → 답변 저장 → 채점 → 숙련도·복습 일정 → 다음 출제**로 연결하는 4단계 설계 초안입니다. [아키텍처](../architecture.md)의 학습·인증·실행·비용 정책을 데이터, 상태 전이, API와 트랜잭션으로 구체화합니다. [지식 가져오기 설계](knowledge-sync.md)의 identity·불변 버전·출제 게이트를 재사용합니다.
 
-**기준일: 2026-12-05. 상태: 주요 정책 확정·순수 학습 계산·LLM 계약/대역과 학습 identity·세션/생성 작업·슬롯/비공개 문항/근거·답변 원본·주관식 채점 작업 등록/복원 보류·불변 채점 결과·학습 이벤트/version 저장 구현입니다.** 아래 8.4의 계산 코드, 2.1의 요청·출력 검증 및 개발·테스트 대역, 3.3의 Learning Unit·Recipe 저장, 3.4의 날짜별 세션·생성 작업 등록/조회와 복원 보류, 3.5의 슬롯·비공개 문항·전체 근거와 3.6의 답변 원본·접수 순번과 3.7의 주관식 채점 작업 등록/복원 보류와 3.8의 불변 채점 결과와 3.9의 학습 이벤트/version 저장을 구현했습니다. 학습 projection·replay 작업 DB, 퀴즈 API·작업 실행기·UI는 아직 미구현이며 아래 전체 흐름은 후속 구현을 포함합니다. 1~3단계에서 검증한 인증·지식 API와 구분합니다.
+**기준일: 2026-12-05. 상태: 주요 정책 확정·순수 학습 계산·LLM 계약/대역과 학습 identity·세션/생성 작업·슬롯/비공개 문항/근거·답변 원본·주관식 채점 작업 등록/복원 보류·불변 채점 결과·학습 이벤트/version·replay 작업 등록/복원 보류 구현입니다.** 아래 8.4의 계산 코드, 2.1의 요청·출력 검증 및 개발·테스트 대역, 3.3의 Learning Unit·Recipe 저장, 3.4의 날짜별 세션·생성 작업 등록/조회와 복원 보류, 3.5의 슬롯·비공개 문항·전체 근거와 3.6의 답변 원본·접수 순번과 3.7의 주관식 채점 작업 등록/복원 보류와 3.8의 불변 채점 결과와 3.9의 학습 이벤트/version 저장과 3.10의 replay 작업 등록/복원 보류를 구현했습니다. 학습 projection DB, 퀴즈 API·작업 실행기·UI는 아직 미구현이며 아래 전체 흐름은 후속 구현을 포함합니다. 1~3단계에서 검증한 인증·지식 API와 구분합니다.
 
 전체 흐름은 다음과 같습니다.
 
@@ -243,7 +243,25 @@ migration은 세션/작업을 seed하지 않고 기술용 전역 행 하나만 `
 - 전역 행→세션→채점 job→문항/응답의 기존 잠금과 실행 소유권 검사를 재사용합니다. 내부 `_record_learning_event`의 신규 등록은 원래 응답/문항 잠금을 보유한 같은 루트 트랜잭션의 결과 저장 경로에서만 호출합니다. 기존 이벤트 확인은 전역 행 잠금 아래 읽기만 수행할 수 있습니다. 외부 호출·계산을 잠금 안에서 실행하지 않습니다. 결과 확정이 먼저 commit되면 복원 준비는 최종 결과/이벤트를 보존하고, 복원/무효화/token 교체가 먼저 commit되면 늦은 작업의 새 결과·이벤트를 거부합니다.
 - `get_learning_events(session, response_id)`는 해당 응답의 이벤트를 source version 순으로 조회하며 없으면 빈 tuple입니다. autoflush·등록·계산·게시를 하지 않고 미저장 이벤트 변경을 기존 퀴즈 보호 검사로 거부합니다. 반환 객체는 내부 원본이며 공개 DTO가 아닙니다.
 
-후속 replay는 응답별 GRADED와 EXCLUDED를 결합해 **응답당 하나의 현재 효력 입력**을 만들고 원래 접수 순서로 순수 계산에 전달해야 합니다. 전체 이벤트 행을 그대로 `replay_learning`에 넘기면 같은 응답이 중복되므로 허용하지 않습니다. 실제 replay 작업·실행기·projection 저장/게시·재개 명령·현재 import/API/UI 연결은 후속 PR이며, 이번 단계의 영속 재계산 신호는 source/published version과 필요 플래그까지입니다. 백업/격리 복원·복원 준비·새 FULL은 이벤트와 두 version을 보존합니다.
+후속 replay는 응답별 GRADED와 EXCLUDED를 결합해 **응답당 하나의 현재 효력 입력**을 만들고 원래 접수 순서로 순수 계산에 전달해야 합니다. 전체 이벤트 행을 그대로 `replay_learning`에 넘기면 같은 응답이 중복되므로 허용하지 않습니다. replay 작업 등록/복원 보류는 3.10에서 확장하며, 실제 점유·계산 실행·projection 저장/게시·재개 명령·현재 import/API/UI 연결은 후속 PR입니다. 백업/격리 복원·복원 준비·새 FULL은 이벤트와 두 version을 보존합니다.
+
+### 3.10 재계산 작업 등록과 복원 보류의 구현 계약
+
+4-C-8은 **새 이벤트·source version → 영속 replay 필요 → 향후 계산/게시** 중 작업 등록과 복원 보류를 구현합니다. [learning_replay_storage.py](../../backend/src/personal_learning_app/learning_replay_storage.py)와 `0013_learning_replay`를 추가하며 migration은 기존 이벤트의 작업을 자동 seed하지 않습니다. 실제 점유·일관된 입력 snapshot·계산·projection 테이블/게시·작업 재개·HTTP/UI는 후속 PR입니다.
+
+단일 사용자의 미완료 작업 하나가 전체 최신 학습 입력을 재계산할 필요를 대표합니다. **최신 요청은 이미 영속화한 `learning_control.source_version`이며 작업의 `target_source_version`은 실행 시 고정할 대상**입니다. 별도 최신 요청 열을 중복 저장하지 않습니다. 예를 들어 실행 target=1인 동안 새 이벤트가 source=2를 만들면 target·token·lease는 1의 실행 그대로 두고, source=2와 재계산 필요 표시가 후속 필요를 남깁니다. 이 실행의 오래된 결과를 게시하거나 후속 필요를 없애는 코드는 이번 단계에 없습니다.
+
+- `learning_replay_jobs`는 UUID, 상태, nullable target source version, 실행 token/lease, 다음 실행 시각, 복구 epoch/이전 상태와 생성 시각을 저장합니다. 상태는 QUEUED/RUNNING/RETRY_WAIT/BLOCKED_BY_RECOVERY/SUCCEEDED/FAILED/CANCELLED이며 예산 상태를 넣지 않습니다. partial UNIQUE 인덱스는 앞의 네 미완료 상태 전체에서 최대 한 행만 허용합니다. 최종 이력은 삭제하거나 재사용하지 않습니다.
+- DB CHECK는 지원 상태·0 이상의 target, RUNNING의 target/token/lease 필수와 다른 상태의 token/lease 해제, 복원 보류의 epoch/이전 상태, SUCCEEDED의 target 필수를 검사합니다. 실행 전 target은 NULL입니다. 미래 점유 서비스는 짧은 잠금 아래 최신 source version과 지식 head를 읽고 target을 고정해야 하며, 여러 READ COMMITTED 조회의 혼합을 허용하는 계약이 아닙니다.
+- 새 이벤트 저장은 source version/재계산 필요 표시 갱신 뒤 같은 루트 트랜잭션에서 `_request_learning_replay`를 호출합니다. 미완료 작업이 없으면 QUEUED를 만들고 있으면 같은 작업을 반환합니다. source=published이고 재계산도 필요 없으면 작업을 만들지 않습니다. 같은 epoch/확정 target의 최종 작업을 새로운 원인 없이 자동 재등록하지 않습니다. 더 최신 이벤트는 별도 작업을 만들 수 있지만 기존 최종 행은 유지합니다.
+- 새 이벤트의 대기 요청 병합은 최신 source version과 기존 미완료 작업의 조합으로 영속화합니다. 대기·실행·재시도·보류 작업의 target/token/lease/backoff/ID/생성 시각을 수정하지 않습니다. 작업은 이벤트 입력이 모두 저장된 commit 뒤에만 처리할 수 있습니다. 미래 게시/실행기는 source가 고정 target보다 앞서면 오래된 계산을 게시하지 않고 후속 필요를 남기거나 다음 작업으로 수렴해야 합니다.
+- 등록·이벤트 재전송은 기존 작업 행을 갱신하지 않으며 전역 행 잠금 아래 판단합니다. 단순 조회는 전역 행을 잠그지 않습니다. 따라서 문항/응답을 잠근 이벤트 경로에서 기존 replay job의 쓰기 잠금을 뒤늦게 획득하지 않습니다. 새 작업 INSERT와 partial UNIQUE, 전역 행 잠금이 중복 등록을 막습니다. 미래 job-only 점유는 그 트랜잭션에서 앞 순서의 업무 잠금을 다시 획득하지 않습니다.
+- 미완료 작업의 epoch/보류 상태가 전역 복구 상태와 다르거나 target이 현재 source보다 앞서면 `REPLAY_STATE_CONFLICT`로 새 이벤트 전체를 rollback합니다. 같은 이벤트 재전송은 작업을 새로 만들지 않고 기존 미완료 작업 또는 해당 version 이상을 다룬 최종 target 이력의 존재만 확인합니다. 없으면 `REPLAY_JOB_MISSING`으로 거부하며 원래 결과/이벤트 조회는 보존합니다. 과거 누락을 새 작업으로 몰래 보완하지 않습니다.
+- 전역 복원 보류 중 로컬 무효화로 새 이벤트가 생기면 기존 보류 작업을 유지하거나 현재 epoch의 BLOCKED_BY_RECOVERY·이전 상태 QUEUED·target NULL 작업만 만듭니다. QUEUED/RUNNING으로 우회하지 않으며 전역 보류·게시 version을 변경하지 않습니다. 활성 작업이 없는 이전 데이터의 복원 준비도 작업을 자동 seed하지 않습니다.
+- `prepare-restore`는 기존 토큰/scope·생성/채점 처리에 이어 같은 트랜잭션에서 `prepare_replay_restore`를 호출합니다. 미완료 작업의 최초 이전 상태·target/backoff/ID/생성 시각을 보존하고 token/lease를 지우며 같은 전역 epoch를 적용합니다. 반복 실행은 같은 epoch/이전 상태를 유지하고 새로 보류한 수만 반환합니다. 최종 작업과 이벤트/source version은 그대로 둡니다. CLI 결과에는 `blocked_replay_jobs`와 재계산 작업 보류 수를 추가합니다.
+- `get_learning_replay_job(session, job_id)`는 한 SELECT로 조회하고 없으면 None입니다. autoflush·등록·점유·실행·재개를 하지 않으며 기존 작업 객체의 미저장 변경은 퀴즈 보호 검사로 거부합니다. 쓰기 함수는 명시적 루트 `Session.begin()`을 요구하고 내부 commit을 하지 않으며, 호출자는 모든 오류에서 전체 rollback해야 합니다.
+
+후속 계산/게시 PR은 이벤트를 응답당 하나의 효력 입력으로 결합하고, 고정 source version과 지식 head·token/lease/epoch를 대조해 모든 학습 상태를 원자적으로 게시해야 합니다. 현재 작업 등록·기동·폴링·새 FULL·복원 준비만으로 계산·외부 호출·작업 재개가 일어나지 않습니다. 백업/격리 복원은 작업 target·lease/backoff·복구 상태를 포함하며, 복원 준비 뒤에는 미완료 작업만 같은 epoch로 보류합니다.
 
 ## 4. 날짜·생성·풀이 상태
 
@@ -536,7 +554,7 @@ DB의 이벤트 적재·지식 head/source version 검사·게시·lease/fencing
 
 ### 9.3 복원과 재현 불가
 
-기존 로컬 `personal_learning_app.recovery` CLI를 확장합니다. 현재 `prepare-restore`는 토큰 폐기·scope 차단에 더해 전역 복구 보류와 미완료 생성/주관식 채점 작업의 보류를 제공합니다. 작업의 입력·원래 상태·다음 실행 시각을 보존하고 token/lease와 생성 재개 승인을 해제하며, 반복 실행은 같은 epoch를 유지합니다. **아래 `resume-jobs`와 replay 작업·실행기 재개/projection 복구 연결은 미구현 설계 계약**입니다. 현재 사용할 수 있는 재개 명령으로 읽지 않습니다.
+기존 로컬 `personal_learning_app.recovery` CLI를 확장합니다. 현재 `prepare-restore`는 토큰 폐기·scope 차단에 더해 전역 복구 보류와 미완료 생성/주관식 채점/replay 작업의 보류를 제공합니다. 작업의 입력·원래 상태·다음 실행 시각을 보존하고 token/lease와 생성 재개 승인을 해제하며, 반복 실행은 같은 epoch를 유지합니다. **아래 `resume-jobs`와 실행기 재개/projection 복구 연결은 미구현 설계 계약**입니다. 현재 사용할 수 있는 재개 명령으로 읽지 않습니다.
 
 #### 9.3.1 복원 준비와 실행 차단
 
@@ -627,7 +645,7 @@ API의 commit 직전에는 인증·현재 날짜·문항 상태를 다시 검사
 
 ## 12. 구현 PR 순서와 검증
 
-각 PR은 문서·코드·의미 있는 검증을 함께 포함합니다. 아래는 검토 크기에 따라 나눈 작업 단위입니다. 4-B의 순수 계산·LLM 계약/대역, 4-C-1의 학습 identity 저장과 4-C-2의 세션/생성 작업 저장과 4-C-3의 슬롯·비공개 문항·근거, 4-C-4의 답변 원본·접수 순번, 4-C-5의 주관식 채점 작업 등록/복원 보류와 4-C-6의 불변 채점 결과와 4-C-7의 학습 이벤트/version 저장을 구현했으며 이 완료를 학습 루프 전체 완료로 취급하지 않습니다.
+각 PR은 문서·코드·의미 있는 검증을 함께 포함합니다. 아래는 검토 크기에 따라 나눈 작업 단위입니다. 4-B의 순수 계산·LLM 계약/대역, 4-C-1의 학습 identity 저장과 4-C-2의 세션/생성 작업 저장과 4-C-3의 슬롯·비공개 문항·근거, 4-C-4의 답변 원본·접수 순번, 4-C-5의 주관식 채점 작업 등록/복원 보류와 4-C-6의 불변 채점 결과와 4-C-7의 학습 이벤트/version 저장과 4-C-8의 replay 작업 등록/복원 보류를 구현했으며 이 완료를 학습 루프 전체 완료로 취급하지 않습니다.
 
 | 순서 | 목적·산출물 | 핵심 검증 |
 |---|---|---|
@@ -641,7 +659,8 @@ API의 commit 직전에는 인증·현재 날짜·문항 상태를 다시 검사
 | 4-C-5 | 주관식 답변·채점 작업 원자적 등록과 복원 보류 | 요청/원본 보존·멱등 등록·rollback·미완료/최종 작업 복원 |
 | 4-C-6 | 불변 채점 결과 DB와 MCQ 답변/결과·주관식 결과/작업 종료 저장 | 미채점 NULL·결과 충돌·실행 소유권·rollback·무효화/복원 보존 |
 | 4-C-7 | 학습 이벤트와 source version·재계산 필요 표시 | 결과/이벤트 원자성·효과 중복 방지·원래 입력/접수 순서·복원 경쟁 |
-| 4-C 후속 | 학습 projection·replay 작업 저장/게시 기반 | 원본 version/지식 head 대조·전체 게시 원자성·복원 보류 |
+| 4-C-8 | replay 작업 원자적 등록·요청 병합·복원 보류 | 단일 미완료 작업·target/lease/backoff 보존·경쟁/rollback·복원 |
+| 4-C 후속 | 학습 projection 저장·replay 점유/계산/게시 기반 | 원본 version/지식 head 대조·전체 게시 원자성·복원 보류 |
 | 4-D | 영속 실행기·생성 서비스와 Today GET/POST | 세션/job 유일성·job 없음 복구·두 탭·조회 무변경·lease 회수·부분/0문항·대역 생성과 공개 |
 | 4-E | 제출·MCQ/주관식 처리·replay 게시와 import 의존성 연결 | 멱등 제출·원본 우선 저장·미채점·지연 순서·무효화·source version 경쟁·늦은 결과 거부 |
 | 4-F | 퀴즈·결과·이력·학습 현황 UI | 실제 Chromium 풀이/새로고침·정답 비노출·실제 진입만 POST·오류/접근성·두 탭 |
