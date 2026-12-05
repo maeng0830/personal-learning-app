@@ -2,7 +2,7 @@
 
 이 문서는 검증된 지식을 **오늘의 문제 → 답변 저장 → 채점 → 숙련도·복습 일정 → 다음 출제**로 연결하는 4단계 설계 초안입니다. [아키텍처](../architecture.md)의 학습·인증·실행·비용 정책을 데이터, 상태 전이, API와 트랜잭션으로 구체화합니다. [지식 가져오기 설계](knowledge-sync.md)의 identity·불변 버전·출제 게이트를 재사용합니다.
 
-**기준일: 2026-12-05. 상태: 주요 정책 확정·순수 학습 계산·LLM 계약/대역과 학습 identity·세션/생성 작업·슬롯/비공개 문항/근거·답변 원본·주관식 채점 작업 등록/복원 보류·불변 채점 결과·학습 이벤트/version·replay 작업 등록/복원 보류 구현입니다.** 아래 8.4의 계산 코드, 2.1의 요청·출력 검증 및 개발·테스트 대역, 3.3의 Learning Unit·Recipe 저장, 3.4의 날짜별 세션·생성 작업 등록/조회와 복원 보류, 3.5의 슬롯·비공개 문항·전체 근거와 3.6의 답변 원본·접수 순번과 3.7의 주관식 채점 작업 등록/복원 보류와 3.8의 불변 채점 결과와 3.9의 학습 이벤트/version 저장과 3.10의 replay 작업 등록/복원 보류를 구현했습니다. 학습 projection DB, 퀴즈 API·작업 실행기·UI는 아직 미구현이며 아래 전체 흐름은 후속 구현을 포함합니다. 1~3단계에서 검증한 인증·지식 API와 구분합니다.
+**기준일: 2026-12-05. 상태: 주요 정책 확정·순수 학습 계산·LLM 계약/대역과 학습 identity·세션/생성 작업·슬롯/비공개 문항/근거·답변 원본·주관식 채점 작업 등록/복원 보류·불변 채점 결과·학습 이벤트/version·replay 작업 등록/복원 보류 구현입니다.** 아래 8.4의 계산 코드, 2.1의 요청·출력 검증 및 개발·테스트 대역, 3.3의 Learning Unit·Recipe 저장, 3.4의 날짜별 세션·생성 작업 등록/조회와 복원 보류, 3.5의 슬롯·비공개 문항·전체 근거와 3.6의 답변 원본·접수 순번과 3.7의 주관식 채점 작업 등록/복원 보류와 3.8의 불변 채점 결과와 3.9의 학습 이벤트/version 저장과 3.10의 replay 작업 등록/복원 보류를 구현했습니다. 3.11의 학습 projection DB 저장 기반을 추가했으며, replay 실행·최종 게시와 퀴즈 API·작업 실행기·UI는 아직 미구현이며 아래 전체 흐름은 후속 구현을 포함합니다. 1~3단계에서 검증한 인증·지식 API와 구분합니다.
 
 전체 흐름은 다음과 같습니다.
 
@@ -102,7 +102,7 @@
 | `grading_outcomes` | UUID, `response_id UNIQUE`, 채점 상태·정수 점수/최대 점수 또는 NULL, 사유·feedback·채점 version·결과 snapshot. 확정 결과를 새 설정으로 덮어쓰지 않습니다. |
 | `job_requests` / `job_attempts` | 논리 요청 ID·입력 hash·품질 회차/슬롯 목록과 `UNIQUE(request_id, attempt_no)`; 각 실제 호출 전후를 보존합니다. 실행기 점유 횟수와 통신 시도 수는 별개입니다. |
 | `learning_events` | UUID, `source_version`, response ID·원래 `receipt_seq`, `GRADED` 또는 `EXCLUDED`, 점수/난도/Recipe/가중치/설정 입력, 무효화 근거. 같은 원인 재처리를 UNIQUE로 막는 불변 이벤트입니다. |
-| `learning_unit_states` / `recipe_states` | 단위/Recipe PK, 현재 계산 결과와 게시 source version. 원본이 아닌 재생성 가능한 projection입니다. |
+| `learning_unit_states` / `recipe_states` | 단위/Recipe PK, 계산 결과와 대상 source version·알고리즘 version. 게시 여부는 전역 control로 구분하는 재생성 가능한 projection입니다. |
 | `learning_replay_jobs` | 대기/실행/재시도·target source version·lease. 단일 사용자당 진행 작업을 합치되, 실행 중 새 이벤트가 들어오면 이전 target을 바꾸지 않고 후속 필요성을 남깁니다. |
 
 DB CHECK는 형식·목표 allowlist, 음수 횟수 거부, confidence 정수 1~4, 채점 정수 범위, 정상 상태의 score 필수/미채점의 score NULL, lease 필드의 동시 존재/해제를 포함합니다. `max_score`는 MCQ=1, 주관식=3입니다. TRUE/FALSE를 정수로 강제 변환하지 않습니다. 이력 FK는 CASCADE 삭제를 사용하지 않습니다.
@@ -262,6 +262,25 @@ migration은 세션/작업을 seed하지 않고 기술용 전역 행 하나만 `
 - `get_learning_replay_job(session, job_id)`는 한 SELECT로 조회하고 없으면 None입니다. autoflush·등록·점유·실행·재개를 하지 않으며 기존 작업 객체의 미저장 변경은 퀴즈 보호 검사로 거부합니다. 쓰기 함수는 명시적 루트 `Session.begin()`을 요구하고 내부 commit을 하지 않으며, 호출자는 모든 오류에서 전체 rollback해야 합니다.
 
 후속 계산/게시 PR은 이벤트를 응답당 하나의 효력 입력으로 결합하고, 고정 source version과 지식 head·token/lease/epoch를 대조해 모든 학습 상태를 원자적으로 게시해야 합니다. 현재 작업 등록·기동·폴링·새 FULL·복원 준비만으로 계산·외부 호출·작업 재개가 일어나지 않습니다. 백업/격리 복원은 작업 target·lease/backoff·복구 상태를 포함하며, 복원 준비 뒤에는 미완료 작업만 같은 epoch로 보류합니다.
+
+### 3.11 학습 계산 결과 저장의 구현 계약
+
+4-C-9는 **계산 결과 → 두 projection 테이블 저장 → 향후 최신 상태 게시** 중 저장 기반을 구현합니다. 목적은 순수 계산 결과를 보존하고 전체 교체·실패 rollback·복원 경계를 먼저 검증하는 것입니다. `0014_learning_projection`은 두 빈 테이블만 추가하며 기존 이벤트를 재계산하거나 원본/게시 version·복구 보류를 바꾸지 않습니다.
+
+| 테이블 | 저장 값과 제약 |
+|---|---|
+| `learning_unit_states` | 기존 Learning Unit FK/PK, `source_version`, `algorithm_version`, theta·uncertainty, 유효/정답/부분/오답 수, 복습 간격·다음 복습/마지막 접수 시각, 최근 고확신 오답 수를 저장합니다. v1 숙련도 -3~3·uncertainty 0~1·양수 유효 응답 수와 세 결과 수의 합, 간격 1~30일, UTC 기준 시각 차이와 간격의 일치, 유한 시각, 최근 위험 수 0~min(5, 전체 오답 수)를 DB에서 검사합니다. |
+| `recipe_states` | 기존 Recipe FK/PK, 대상 source/알고리즘 version, 보정값 -1~1·양수 유효 응답 수를 저장합니다. 두 테이블 모두 source version은 0 이상이며 현재 알고리즘은 `simple-learning-v1`입니다. 부동소수 NaN/Inf도 범위 제약으로 거부합니다. |
+
+[learning_projection_storage.py](../../backend/src/personal_learning_app/learning_projection_storage.py)의 `replace_learning_projection`은 호출자가 시작한 루트 트랜잭션 안에서만 실행합니다. 기존 불변 `LearningProjection`과 단위/Recipe key를 재검증하고 bool/문자열 수치·NaN/Inf·중복 key·수량/시각 불일치를 `LEARNING_PROJECTION_INVALID`로 거부합니다. 계산 결과의 단위별/Recipe별 유효 응답 총수도 일치해야 합니다. source version 0은 빈 결과만 허용합니다. 과거 학습 원본·파라미터·접수 순서는 변경하지 않습니다.
+
+짧은 `learning_control` 잠금 아래 대상 source version이 현재 원본 version과 같고 재계산 필요 표시가 참인지 확인합니다. 다르면 `LEARNING_STATE_CONFLICT`로 거부합니다. 모든 identity가 이미 존재하는지 확인하고 없으면 `LEARNING_IDENTITY_MISSING`을 반환하며 새 identity를 자동 등록하지 않습니다. 두 테이블 전체를 DELETE 후 삽입하고, 빈 결과는 기존 효과를 모두 제거합니다. caller가 오류를 받아 전체 트랜잭션을 rollback하며 두 테이블과 업무 상태의 일부만 commit하지 않습니다. 다른 연결은 commit 전의 중간 교체를 보지 않습니다.
+
+저장 함수는 **`published_source_version`, `projection_rebuild_required`, 복구 보류와 replay 작업을 변경하지 않습니다.** 단위/Recipe 행의 version은 게시 완료를 뜻하지 않습니다. `get_learning_unit_state`·`get_recipe_state`는 저장된 값만 읽으며 초기화·자동 flush·계산·출제 허가를 수행하지 않습니다. 미flush 상태 변경을 원본과 섞지 않도록 기존 업무 상태 검사에 두 projection 모델을 포함하고 교체 시 pending insert/delete도 거부합니다.
+
+이 함수는 향후 최종 게시 서비스가 사용하는 내부 저장 primitive이며 API·실행기에서 직접 호출하지 않습니다. 입력의 전체성·지식 head·현재 효력, replay token/lease·epoch의 검사와 recovery 해제 승인은 후속 replay 서비스의 책임입니다. 해당 서비스는 지식 잠금부터 정해진 순서를 지키고 이 저장과 전체 게시 확정을 같은 트랜잭션으로 연결해야 합니다. 저장 함수를 단독 호출해 출제 보류를 해제하거나 계산·게시 완료로 표시하지 않습니다. 현재 출제 차단 계약은 그대로 유지합니다.
+
+전체 백업/격리 복원은 새 상태도 보존하고, 복원 준비·새 FULL은 값을 지우거나 최신으로 확정하지 않습니다. 복원된 값은 재계산/게시 검사를 통과하기 전까지 신뢰하지 않습니다. 실제 검증 결과는 구현 계획과 운영 문서에 기록합니다.
 
 ## 4. 날짜·생성·풀이 상태
 
@@ -513,7 +532,7 @@ offset_after = clamp(offset_before - 0.05 * contribution_weight * error, -1, 1)
 
 `LearningObservation`은 원래 response ID·접수 순번, 학습 단위/Recipe identity, 고정 난도, 정수 점수/최대 점수 또는 NULL, 확신도, 기여 가중치, 접수 시각, 현재 유효성과 파라미터 snapshot을 받습니다. 기존 지식의 식별자·학습 목표 타입을 재사용하며 문항 형식과 점수 범위·단위/Recipe 목표 일치를 검사합니다. bool의 수치 변환·문자열 수치·NaN/Inf·범위 밖 입력을 거부합니다. 접수 시각은 timezone이 있어야 하고 UTC로 정규화하며, 최대 복습 간격을 더할 수 없는 시각도 거부합니다.
 
-`valid`는 사용자 요청의 승인 필드가 아니라 향후 DB 서비스가 지식 효력·무효화 이력으로 확정할 내부 계산 입력입니다. 순수 계산기가 출제 게이트·인증·검증을 대신하지 않습니다. 입력의 접수 순번과 response ID가 중복되면 미채점·무효 입력이어도 `DUPLICATE_LEARNING_INPUT`으로 거부합니다. 순서가 다른 입력은 접수 순번으로 정렬하고 유효한 채점 응답만으로 전체를 계산합니다. 출력은 불변 단위/Recipe 상태 tuple이며 유효 응답이 없는 단위/Recipe는 결과에서 빠집니다. 전체 projection을 교체해 기존 효력을 제거하는 DB 트랜잭션은 4-E에서 연결합니다.
+`valid`는 사용자 요청의 승인 필드가 아니라 향후 DB 서비스가 지식 효력·무효화 이력으로 확정할 내부 계산 입력입니다. 순수 계산기가 출제 게이트·인증·검증을 대신하지 않습니다. 입력의 접수 순번과 response ID가 중복되면 미채점·무효 입력이어도 `DUPLICATE_LEARNING_INPUT`으로 거부합니다. 순서가 다른 입력은 접수 순번으로 정렬하고 유효한 채점 응답만으로 전체를 계산합니다. 출력은 불변 단위/Recipe 상태 tuple이며 유효 응답이 없는 단위/Recipe는 결과에서 빠집니다. 전체 projection 교체 저장은 3.11에서 구현하며 지식/실행 경계를 검사하는 최종 게시 트랜잭션은 후속 단계에서 연결합니다.
 
 수치 계산은 다음 기준으로 고정했습니다.
 
@@ -660,7 +679,8 @@ API의 commit 직전에는 인증·현재 날짜·문항 상태를 다시 검사
 | 4-C-6 | 불변 채점 결과 DB와 MCQ 답변/결과·주관식 결과/작업 종료 저장 | 미채점 NULL·결과 충돌·실행 소유권·rollback·무효화/복원 보존 |
 | 4-C-7 | 학습 이벤트와 source version·재계산 필요 표시 | 결과/이벤트 원자성·효과 중복 방지·원래 입력/접수 순서·복원 경쟁 |
 | 4-C-8 | replay 작업 원자적 등록·요청 병합·복원 보류 | 단일 미완료 작업·target/lease/backoff 보존·경쟁/rollback·복원 |
-| 4-C 후속 | 학습 projection 저장·replay 점유/계산/게시 기반 | 원본 version/지식 head 대조·전체 게시 원자성·복원 보류 |
+| 4-C-9 | 단위/Recipe projection 저장·최소 내부 조회/교체 | 값/identity 검증·전체 교체 rollback·source 대조·미게시 유지·백업/복원 |
+| 4-C 후속 | replay 점유·일관된 입력/계산·최종 게시 기반 | 원본 version/지식 head 대조·전체 게시 원자성·복원 보류 |
 | 4-D | 영속 실행기·생성 서비스와 Today GET/POST | 세션/job 유일성·job 없음 복구·두 탭·조회 무변경·lease 회수·부분/0문항·대역 생성과 공개 |
 | 4-E | 제출·MCQ/주관식 처리·replay 게시와 import 의존성 연결 | 멱등 제출·원본 우선 저장·미채점·지연 순서·무효화·source version 경쟁·늦은 결과 거부 |
 | 4-F | 퀴즈·결과·이력·학습 현황 UI | 실제 Chromium 풀이/새로고침·정답 비노출·실제 진입만 POST·오류/접근성·두 탭 |

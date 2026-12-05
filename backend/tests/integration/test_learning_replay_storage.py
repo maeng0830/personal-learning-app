@@ -381,7 +381,11 @@ def test_migration_preserves_events_and_does_not_seed_jobs(database_engine, migr
     before = database_state(database_engine, reflect=True)
     for _ in range(2):
         subprocess.run(migration_command, check=True, capture_output=True)
-    assert database_state(database_engine) == before | {"learning_replay_jobs": []}
+    assert database_state(database_engine) == before | {
+        "learning_replay_jobs": [],
+        "learning_unit_states": [],
+        "recipe_states": [],
+    }
     with database_engine.connect() as connection:
         assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []
 

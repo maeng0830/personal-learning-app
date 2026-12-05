@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -33,6 +34,7 @@ from personal_learning_app.knowledge_models import (
     KnowledgeImportTokenScope,
     KnowledgeScope,
 )
+from personal_learning_app.learning import LearningObservation, replay_learning
 from personal_learning_app.learning_event_storage import _record_learning_event
 from personal_learning_app.learning_models import (
     Base,
@@ -41,6 +43,7 @@ from personal_learning_app.learning_models import (
     GradingJob,
     GradingOutcome,
     LearningControl,
+    LearningEvent,
     LearningReplayJob,
     LearningUnit,
     QuizGenerationJob,
@@ -49,6 +52,7 @@ from personal_learning_app.learning_models import (
     QuizResponse,
     QuizSlot,
 )
+from personal_learning_app.learning_projection_storage import replace_learning_projection
 from personal_learning_app.quiz import session_window
 from personal_learning_app.quiz_grading_storage import _new_plan
 from personal_learning_app.quiz_item_storage import ensure_generation_slots, store_generated_item
@@ -83,7 +87,12 @@ def database_state(engine, *, reflect=False):
 
 
 def seed_restore_data(
-    engine, *, include_grading=True, include_outcomes=False, include_events=False
+    engine,
+    *,
+    include_grading=True,
+    include_outcomes=False,
+    include_events=False,
+    include_projection=False,
 ):
     """가짜 지식·여러 동기화 상태·폐기 전후 토큰을 실제 백업 검증에서도 재사용합니다."""
     for key in ("knowledge", "disabled", "empty", "broken", "reading"):
@@ -438,6 +447,16 @@ def seed_restore_data(
                 replay.lease_expires_at = now + timedelta(minutes=2)
                 replay.next_run_at = now + timedelta(minutes=10)
                 session.flush()
+                if include_projection:
+                    event = session.scalar(select(LearningEvent))
+                    projection = replay_learning(
+                        [
+                            LearningObservation.model_validate_json(
+                                json.dumps(event.data["observation"])
+                            )
+                        ]
+                    )
+                    replace_learning_projection(session, projection, source_version=1)
 
 
 def assert_prepared_preserves_data(before, after):
