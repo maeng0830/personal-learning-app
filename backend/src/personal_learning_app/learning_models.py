@@ -49,6 +49,48 @@ class LearningUnit(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class LearningUnitState(Base):
+    __tablename__ = "learning_unit_states"
+    __table_args__ = (
+        CheckConstraint("source_version >= 0", name="learning_unit_states_version"),
+        CheckConstraint(
+            "algorithm_version = 'simple-learning-v1'", name="learning_unit_states_algorithm"
+        ),
+        CheckConstraint("theta BETWEEN -3 AND 3", name="learning_unit_states_theta"),
+        CheckConstraint("uncertainty BETWEEN 0 AND 1", name="learning_unit_states_uncertainty"),
+        CheckConstraint(
+            "effective_answer_count > 0 AND correct_count >= 0 AND partial_count >= 0 "
+            "AND incorrect_count >= 0 AND "
+            "effective_answer_count = correct_count + partial_count + incorrect_count",
+            name="learning_unit_states_counts",
+        ),
+        CheckConstraint(
+            "high_confidence_error_count BETWEEN 0 AND LEAST(5, incorrect_count)",
+            name="learning_unit_states_risk",
+        ),
+        CheckConstraint("interval_days BETWEEN 1 AND 30", name="learning_unit_states_interval"),
+        CheckConstraint(
+            "isfinite(last_answer_at) AND isfinite(next_review_at) AND "
+            "EXTRACT(EPOCH FROM (next_review_at - last_answer_at)) = interval_days * 86400",
+            name="learning_unit_states_review",
+        ),
+    )
+
+    unit_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("learning_units.id"), primary_key=True)
+    source_version: Mapped[int] = mapped_column(BigInteger)
+    algorithm_version: Mapped[str] = mapped_column(Text)
+    theta: Mapped[float] = mapped_column(Float)
+    uncertainty: Mapped[float] = mapped_column(Float)
+    effective_answer_count: Mapped[int] = mapped_column(BigInteger)
+    correct_count: Mapped[int] = mapped_column(BigInteger)
+    partial_count: Mapped[int] = mapped_column(BigInteger)
+    incorrect_count: Mapped[int] = mapped_column(BigInteger)
+    interval_days: Mapped[int] = mapped_column(Integer)
+    next_review_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_answer_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    high_confidence_error_count: Mapped[int] = mapped_column(Integer)
+
+
 class GenerationRecipe(Base):
     __tablename__ = "generation_recipes"
     __table_args__ = (
@@ -77,6 +119,24 @@ class GenerationRecipe(Base):
     reasoning_depth: Mapped[int] = mapped_column(Integer)
     context_complexity: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class RecipeState(Base):
+    __tablename__ = "recipe_states"
+    __table_args__ = (
+        CheckConstraint("source_version >= 0", name="recipe_states_version"),
+        CheckConstraint("algorithm_version = 'simple-learning-v1'", name="recipe_states_algorithm"),
+        CheckConstraint("calibration_offset BETWEEN -1 AND 1", name="recipe_states_offset"),
+        CheckConstraint("effective_answer_count > 0", name="recipe_states_count"),
+    )
+
+    recipe_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("generation_recipes.id"), primary_key=True
+    )
+    source_version: Mapped[int] = mapped_column(BigInteger)
+    algorithm_version: Mapped[str] = mapped_column(Text)
+    calibration_offset: Mapped[float] = mapped_column(Float)
+    effective_answer_count: Mapped[int] = mapped_column(BigInteger)
 
 
 class LearningControl(Base):

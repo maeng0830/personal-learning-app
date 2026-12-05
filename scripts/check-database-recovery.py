@@ -33,7 +33,8 @@ database = Database(settings)
 initialize_admin(database.engine, "recovery-test-original-password")
 sys.path[:0] = ["tests", "tests/integration"]
 helpers = runpy.run_path("tests/integration/test_knowledge_recovery.py")
-helpers["seed_restore_data"](database.engine, include_outcomes=True, include_events=True)
+helpers["seed_restore_data"](database.engine, include_outcomes=True, include_events=True,
+                           include_projection=True)
 with database.engine.begin() as connection:
     connection.execute(text(
         "CREATE TABLE recovery_sentinel (id bigserial PRIMARY KEY, value jsonb, content bytea)"
@@ -57,7 +58,7 @@ from personal_learning_app.learning import LearningUnitKey, RecipeKey
 from personal_learning_app.learning_storage import get_learning_unit, get_generation_recipe
 from personal_learning_app.learning_models import (
     GradingJob, GradingOutcome, LearningControl, LearningEvent, LearningReplayJob,
-    QuizGenerationJob, QuizItem, QuizResponse,
+    QuizGenerationJob, QuizItem, QuizResponse, LearningUnitState, RecipeState,
 )
 from personal_learning_app.quiz_item_storage import get_generation_slots, get_quiz_item
 from personal_learning_app.quiz_storage import get_daily_generation
@@ -100,6 +101,12 @@ with Session(database.engine) as session, session.begin():
     control = session.get(LearningControl, 1)
     assert not control.recovery_required and control.projection_rebuild_required
     assert control.source_version == 1 and control.published_source_version == 0
+    unit_state = session.get(LearningUnitState, UUID(int=4001))
+    recipe_state = session.get(RecipeState, UUID(int=4002))
+    assert unit_state.source_version == recipe_state.source_version == 1
+    assert unit_state.effective_answer_count == recipe_state.effective_answer_count == 1
+    assert unit_state.high_confidence_error_count == 1
+    assert unit_state.theta < 0 and recipe_state.calibration_offset > 0
     assert control.recovery_epoch is None
     daily = session.execute(text("SELECT session_date FROM daily_sessions WHERE id=:id"),
         {"id": UUID(int=5001)}).scalar_one()
@@ -306,6 +313,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert artifacts_after["grading_outcomes"] == artifacts_before["grading_outcomes"]
     assert artifacts_after["learning_events"] == artifacts_before["learning_events"]
     assert artifacts_after["learning_replay_jobs"] == artifacts_before["learning_replay_jobs"]
+    assert artifacts_after["learning_unit_states"] == artifacts_before["learning_unit_states"]
+    assert artifacts_after["recipe_states"] == artifacts_before["recipe_states"]
 database.engine.dispose()
 """
 

@@ -418,6 +418,8 @@ def test_migration_preserves_existing_response_history(database_engine, migratio
         "grading_outcomes": [],
         "learning_events": [],
         "learning_replay_jobs": [],
+        "learning_unit_states": [],
+        "recipe_states": [],
     }
     subprocess.run(
         migration_command[:-2] + ["downgrade", "0009_quiz_responses"],
