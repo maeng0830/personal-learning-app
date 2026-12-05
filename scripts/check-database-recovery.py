@@ -23,8 +23,16 @@ PASSWORD = "recovery-test-original-password"
 SEED = """
 import runpy
 import sys
-from sqlalchemy import text
+from uuid import UUID
+from sqlalchemy import select, text, update
+from sqlalchemy.orm import Session
 from personal_learning_app.auth import initialize_admin
+from personal_learning_app.learning_replay_publication import (
+    calculate_learning_replay, publish_learning_replay,
+)
+from personal_learning_app.learning_replay_storage import claim_learning_replay
+from personal_learning_app.learning_models import LearningReplayJob, QuizItem
+from personal_learning_app.quiz_outcome_storage import _lock_context, record_invalidated_outcome
 from personal_learning_app.settings import Settings
 from personal_learning_app.db import Database
 settings = Settings()
@@ -35,6 +43,31 @@ sys.path[:0] = ["tests", "tests/integration"]
 helpers = runpy.run_path("tests/integration/test_knowledge_recovery.py")
 helpers["seed_restore_data"](database.engine, include_outcomes=True, include_events=True,
                            include_projection=True)
+# 저장만 된 결과를 실제 replay 서비스로 게시한 뒤 백업합니다.
+with Session(database.engine) as session, session.begin():
+    job_id = session.execute(text(
+        "UPDATE learning_replay_jobs SET lease_expires_at=clock_timestamp()-interval '1 second' "
+        "RETURNING id"
+    )).scalar_one()
+    claim = claim_learning_replay(session, job_id)
+calculation = calculate_learning_replay(database.engine, claim)
+with Session(database.engine) as session, session.begin():
+    publish_learning_replay(session, calculation)
+# 게시된 값과 완료 이력을 유지한 채 다음 source의 실행 중 작업도 함께 백업합니다.
+with Session(database.engine) as session, session.begin():
+    _lock_context(session, UUID(int=7005))
+    session.execute(update(QuizItem).where(QuizItem.id == UUID(int=7004)).values(
+        invalidated_at=text("clock_timestamp()"), invalidation_reason="WITHDRAWN",
+    ))
+    record_invalidated_outcome(session, UUID(int=7005))
+    pending_id = session.scalar(select(LearningReplayJob.id).where(
+        LearningReplayJob.status == "QUEUED"))
+    assert claim_learning_replay(session, pending_id) is not None
+    session.execute(update(LearningReplayJob).where(LearningReplayJob.id == pending_id).values(
+        execution_token=UUID(int=8002),
+        lease_expires_at=text("clock_timestamp()+interval '2 minutes'"),
+        next_run_at=text("clock_timestamp()+interval '10 minutes'"),
+    ))
 with database.engine.begin() as connection:
     connection.execute(text(
         "CREATE TABLE recovery_sentinel (id bigserial PRIMARY KEY, value jsonb, content bytea)"
@@ -100,7 +133,7 @@ with Session(database.engine) as session, session.begin():
     assert job.recovery_epoch is job.recovery_previous_status is job.recovery_approved_at is None
     control = session.get(LearningControl, 1)
     assert not control.recovery_required and control.projection_rebuild_required
-    assert control.source_version == 1 and control.published_source_version == 0
+    assert control.source_version == 2 and control.published_source_version == 1
     unit_state = session.get(LearningUnitState, UUID(int=4001))
     recipe_state = session.get(RecipeState, UUID(int=4002))
     assert unit_state.source_version == recipe_state.source_version == 1
@@ -139,18 +172,32 @@ with Session(database.engine) as session, session.begin():
     assert outcome.feedback == session.get(QuizItem, UUID(int=7004)).data["explanation"]
     assert outcome.data["result"] == {"choice_id": "B", "correct_choice_id": "A"}
     assert session.get(QuizResponse, UUID(int=7005)).receipt_seq == 1
-    learning_event = session.scalar(select(LearningEvent))
+    learning_event = session.scalar(select(LearningEvent).where(LearningEvent.source_version == 1))
     assert learning_event.event_type == "GRADED" and learning_event.source_version == 1
     assert learning_event.outcome_id == outcome.id
     assert learning_event.response_id == outcome.response_id
     assert learning_event.receipt_seq == 1
     assert learning_event.data["observation"]["score"] == 0
     assert learning_event.data["observation"]["valid"] is True
-    replay = session.scalar(select(LearningReplayJob))
-    assert replay.status == "RUNNING" and replay.target_source_version == 1
-    assert replay.execution_token == UUID(int=8001) and replay.lease_expires_at is not None
+    excluded = session.scalar(select(LearningEvent).where(LearningEvent.source_version == 2))
+    assert excluded.event_type == "EXCLUDED" and excluded.response_id == outcome.response_id
+    assert excluded.outcome_id == outcome.id and excluded.receipt_seq == 1
+    assert excluded.data["observation"]["valid"] is False
+    assert excluded.data["observation"]["score"] == outcome.score
+    assert session.get(QuizItem, UUID(int=7004)).invalidation_reason == "WITHDRAWN"
+    assert session.execute(text("SELECT count(*) FROM learning_events")).scalar_one() == 2
+    replay = session.scalar(select(LearningReplayJob).where(
+        LearningReplayJob.status == "SUCCEEDED"))
+    assert replay.status == "SUCCEEDED" and replay.target_source_version == 1
+    assert replay.execution_token is replay.lease_expires_at is None
     assert replay.next_run_at > replay.created_at
     assert replay.recovery_epoch is replay.recovery_previous_status is None
+    pending = session.scalar(select(LearningReplayJob).where(LearningReplayJob.status == "RUNNING"))
+    assert pending.id != replay.id and pending.target_source_version == 2
+    assert pending.execution_token == UUID(int=8002) and pending.lease_expires_at is not None
+    assert pending.next_run_at > pending.created_at
+    assert pending.recovery_epoch is pending.recovery_previous_status is None
+    assert session.execute(text("SELECT count(*) FROM learning_replay_jobs")).scalar_one() == 2
     assert stored.claims[0].claim_snapshot == job.input_snapshot["slots"][0]["claims"][0]["claim"]
     try:
         require_import_token(session, "pla_import_" + "R" * 43, "knowledge")
@@ -217,12 +264,24 @@ sys.path[:0] = ["tests", "tests/integration"]
 helpers = runpy.run_path("tests/integration/test_knowledge_recovery.py")
 terminal = runpy.run_path("tests/integration/test_admin_cli.py")["run_terminal"]
 before = helpers["database_state"](database.engine)
+assert {row["status"] for row in before["learning_replay_jobs"]} == {"SUCCEEDED", "RUNNING"}
 command = [sys.executable, "-m", "personal_learning_app.recovery"]
 for _ in range(2):
     status, transcript = terminal(["prepare-restore"],
         [("RESTORE를 입력하세요: ", "RESTORE")], command=command)
     assert status == 0 and "복원 준비 완료" in transcript
-    helpers["assert_prepared_preserves_data"](before, helpers["database_state"](database.engine))
+    after = helpers["database_state"](database.engine)
+    helpers["assert_prepared_preserves_data"](before, after)
+    for original in before["learning_replay_jobs"]:
+        restored = next(row for row in after["learning_replay_jobs"] if row["id"] == original["id"])
+        if original["status"] == "SUCCEEDED":
+            assert restored == original
+        else:
+            assert restored["status"] == "BLOCKED_BY_RECOVERY"
+            assert restored["recovery_previous_status"] == "RUNNING"
+            assert restored["target_source_version"] == original["target_source_version"] == 2
+            assert restored["next_run_at"] == original["next_run_at"]
+            assert restored["execution_token"] is restored["lease_expires_at"] is None
 with Session(database.engine) as session, session.begin():
     try:
         require_import_token(session, helpers["SECRET"], "knowledge")

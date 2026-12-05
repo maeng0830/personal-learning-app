@@ -111,6 +111,13 @@ def replace_learning_projection(
     """호출자 소유 루트 트랜잭션에서 전체 결과를 교체하고 미게시 상태를 유지합니다."""
     require_transaction(session)
     result = _validated_projection(projection)
+    _replace_learning_projection(session, result, source_version=source_version)
+
+
+def _replace_learning_projection(
+    session: Session, result: LearningProjection, *, source_version: int
+) -> None:
+    """검증된 결과를 저장합니다. 호출자가 트랜잭션과 게시 조건을 관리합니다."""
     if type(source_version) is not int or not 0 <= source_version <= 2**63 - 1:
         raise QuizStorageError("LEARNING_PROJECTION_INVALID")
     if source_version == 0 and (result.units or result.recipes):
