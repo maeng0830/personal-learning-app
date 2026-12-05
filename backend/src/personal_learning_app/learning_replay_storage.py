@@ -1,11 +1,14 @@
-"""재계산 필요를 영속 작업으로 묶습니다. 점유·계산·게시·재개는 후속 단계입니다."""
+"""재계산 작업의 등록·점유·lease와 복원 보류를 관리합니다. 계산·게시는 별도입니다."""
 
+from dataclasses import dataclass, field
+from datetime import timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 from sqlalchemy.orm import Session
 
 from personal_learning_app.db import require_transaction
+from personal_learning_app.knowledge_models import KnowledgeScope
 from personal_learning_app.learning_models import LearningReplayJob
 from personal_learning_app.quiz_storage import (
     QuizStorageError,
@@ -15,6 +18,145 @@ from personal_learning_app.quiz_storage import (
 )
 
 UNFINISHED_REPLAY_STATES = ("QUEUED", "RUNNING", "RETRY_WAIT", "BLOCKED_BY_RECOVERY")
+REPLAY_LEASE = timedelta(seconds=60)
+
+
+@dataclass(frozen=True)
+class ReplayKnowledgeHead:
+    vault_id: str
+    scope_key: str
+    import_id: UUID | None
+
+
+@dataclass(frozen=True)
+class LearningReplayClaim:
+    job_id: UUID
+    execution_token: UUID = field(repr=False)
+    target_source_version: int
+    recovery_epoch: UUID | None
+    knowledge_heads: tuple[ReplayKnowledgeHead, ...]
+
+
+def _knowledge_heads(session):
+    return tuple(
+        ReplayKnowledgeHead(*row)
+        for row in session.execute(
+            select(
+                KnowledgeScope.vault_id, KnowledgeScope.scope_key, KnowledgeScope.current_import_id
+            ).order_by(KnowledgeScope.vault_id, KnowledgeScope.scope_key)
+        )
+    )
+
+
+def _lock_replay(session, job_id):
+    control = _lock_control(session)
+    job = session.scalar(
+        select(LearningReplayJob)
+        .where(LearningReplayJob.id == job_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if job is None:
+        raise QuizStorageError("JOB_NOT_FOUND")
+    if control.recovery_required:
+        raise QuizStorageError("RECOVERY_REQUIRED")
+    if job.recovery_epoch != control.recovery_epoch or job.status == "BLOCKED_BY_RECOVERY":
+        raise QuizStorageError("REPLAY_STATE_CONFLICT")
+    return control, job
+
+
+def _check_replay_execution(session, control, job, claim):
+    if control.recovery_required:
+        raise QuizStorageError("RECOVERY_REQUIRED")
+    if (
+        job is None
+        or job.status != "RUNNING"
+        or job.id != claim.job_id
+        or job.execution_token != claim.execution_token
+        or job.target_source_version != claim.target_source_version
+        or job.recovery_epoch != claim.recovery_epoch
+        or control.recovery_epoch != claim.recovery_epoch
+        or job.lease_expires_at <= _now(session)
+    ):
+        raise QuizStorageError("EXECUTION_REPLACED")
+
+
+def claim_learning_replay(session: Session, job_id: UUID) -> LearningReplayClaim | None:
+    require_transaction(session)
+    with session.no_autoflush:
+        control, job = _lock_replay(session, job_id)
+        now = _now(session)
+        if job.status not in {"QUEUED", "RETRY_WAIT", "RUNNING"}:
+            return None
+        if job.status == "RUNNING":
+            if job.lease_expires_at > now:
+                return None
+        elif job.next_run_at > now:
+            return None
+        if (
+            not control.projection_rebuild_required
+            and control.source_version == control.published_source_version
+        ):
+            return None
+        if (
+            job.target_source_version is not None
+            and job.target_source_version > control.source_version
+        ):
+            raise QuizStorageError("REPLAY_STATE_CONFLICT")
+        claim = LearningReplayClaim(
+            job.id,
+            uuid4(),
+            control.source_version,
+            control.recovery_epoch,
+            _knowledge_heads(session),
+        )
+        deadline = now + REPLAY_LEASE
+        session.execute(
+            update(LearningReplayJob)
+            .where(LearningReplayJob.id == job.id)
+            .values(
+                status="RUNNING",
+                execution_token=claim.execution_token,
+                target_source_version=claim.target_source_version,
+                lease_expires_at=deadline,
+            )
+        )
+        if _now(session) >= deadline:
+            raise QuizStorageError("EXECUTION_REPLACED")
+        return claim
+
+
+def renew_learning_replay(session: Session, claim: LearningReplayClaim):
+    require_transaction(session)
+    with session.no_autoflush:
+        control, job = _lock_replay(session, claim.job_id)
+        _check_replay_execution(session, control, job, claim)
+        previous_deadline = job.lease_expires_at
+        deadline = _now(session) + REPLAY_LEASE
+        session.execute(
+            update(LearningReplayJob)
+            .where(LearningReplayJob.id == job.id)
+            .values(lease_expires_at=deadline)
+        )
+        if _now(session) >= previous_deadline:
+            raise QuizStorageError("EXECUTION_REPLACED")
+        return deadline
+
+
+def release_learning_replay(session: Session, claim: LearningReplayClaim) -> None:
+    """같은 작업을 재시도 대기로 돌리고 기존 다음 실행 시각을 보존합니다."""
+    require_transaction(session)
+    with session.no_autoflush:
+        control, job = _lock_replay(session, claim.job_id)
+        _check_replay_execution(session, control, job, claim)
+        deadline = job.lease_expires_at
+        session.execute(
+            update(LearningReplayJob)
+            .where(LearningReplayJob.id == job.id)
+            .values(status="RETRY_WAIT", execution_token=None, lease_expires_at=None)
+        )
+        if _now(session) >= deadline:
+            raise QuizStorageError("EXECUTION_REPLACED")
 
 
 def get_learning_replay_job(session: Session, job_id: UUID) -> LearningReplayJob | None:
