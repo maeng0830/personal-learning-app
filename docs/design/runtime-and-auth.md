@@ -83,7 +83,7 @@ docker/postgres/init-app-db.sh
 .github/workflows/ci.yml
 ```
 
-`create_app()`에서 설정·DB·정적 경로를 조립하고, 프로세스 import 자체에서 DB 연결이나 관리자 초기화를 실행하지 않습니다. FastAPI lifespan에서 연결 풀의 수명을 관리하고 종료 시 정리합니다. 프로세스당 Uvicorn worker는 우선 1개로 운영하며 DB 제약과 트랜잭션으로 동시 요청의 무결성을 보장합니다.
+`create_app()`에서 설정·DB·정적 경로를 조립하고, 프로세스 import 자체에서 DB 연결이나 관리자 초기화를 실행하지 않습니다. FastAPI lifespan에서 연결 풀과 생성·replay 실행기의 수명을 관리합니다. 종료 시 새 작업 진입을 멈추고 진행 중 작업을 마친 뒤 연결 풀을 정리합니다. 현재 무료 replay·만료 정리를 자동 처리하고, 생성 호출은 개발/테스트의 명시적 대역 허가만 사용합니다. [실행기 계약](quiz-and-learning.md#320-생성replay-영속-실행기와-앱-수명주기의-구현-계약)을 따릅니다. 프로세스당 Uvicorn worker는 우선 1개로 운영하며 DB 제약과 트랜잭션으로 동시 요청의 무결성을 보장합니다.
 
 운영 이미지는 Node 단계에서 React를 빌드하고 Python 실행 단계에 정적 결과와 백엔드만 복사합니다. 앱 프로세스는 root가 아닌 사용자로 실행합니다. 정적 UI·API는 `http://localhost:18080` 한 Origin을 사용합니다. 개발은 Vite `http://localhost:5173`과 FastAPI `127.0.0.1:8000`으로 실행하며, 브라우저의 `/api`, `/health/live`, `/health/ready` 요청을 Vite가 FastAPI로 proxy합니다. 개발 Origin은 `http://localhost:5173`으로 설정합니다.
 
@@ -121,7 +121,7 @@ DB 최초 초기화 스크립트는 `APP_DB_USER`를 `NOSUPERUSER NOCREATEDB NOC
 
 - `app`은 컨테이너의 `0.0.0.0:8000`에서 수신하고 호스트에는 `127.0.0.1:18080:8000`으로만 공개합니다. Vite 개발 서버도 loopback에만 바인딩합니다.
 - `db`에는 호스트 `ports`를 정의하지 않습니다. 운영·개발·테스트 Compose 프로젝트와 볼륨 이름을 분리합니다.
-- `app`, `db`에 `restart: unless-stopped`를 적용합니다. WSL 재시작 후 Docker·기존 컨테이너 복구는 확인했습니다. 터미널 종료 후 앱 접속 유지·Windows 재부팅 후 자동 시작은 사용자 수동 검증으로 확인했고 후속 기능 구현 뒤 운영 단계에서 재검증합니다.
+- `app`, `db`에 `restart: unless-stopped`를 적용합니다. app의 정상 종료 유예는 `stop_grace_period: 45s`이며, 강제 종료로 미완료가 남으면 기존 입력·시도·예약을 보존하고 lease 만료 뒤 회수합니다. WSL 재시작 후 Docker·기존 컨테이너 복구는 확인했습니다. 터미널 종료 후 앱 접속 유지·Windows 재부팅 후 자동 시작은 사용자 수동 검증으로 확인했고 후속 기능 구현 뒤 운영 단계에서 재검증합니다.
 - DB는 `pg_isready -h 127.0.0.1`로 TCP 수신 상태를 검사합니다. 초기화 스크립트 실행 중인 임시 Unix socket 서버를 준비 완료로 판단하지 않습니다. 최초 `compose up`에서는 `depends_on: condition: service_healthy`로 기다리며, Docker 데몬 재시작 때 이 순서가 보장된다고 가정하지 않습니다. [PostgreSQL 공식 이미지의 초기화 동작](https://github.com/docker-library/postgres/blob/master/docker-entrypoint.sh)
 - export bind mount는 `read_only: true`, `bind.create_host_path: false`로 설정합니다. 설치 과정에서 빈 디렉터리를 명시적으로 만들며 경로 오타로 새 폴더가 자동 생성되지 않게 합니다.
 - app 프로세스는 `APP_UID:APP_GID`로 실행하여 호스트 소유자의 `0700` export 폴더도 읽을 수 있게 합니다. 임의 UID로 실행한 뒤 원본 폴더를 `0777`로 열지 않습니다. 실제 Vault 폴더 소유자가 다르면 읽기 권한을 확인한 뒤 등록하고 기존 폴더를 자동 chown하지 않습니다.

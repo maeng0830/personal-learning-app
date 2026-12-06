@@ -29,5 +29,7 @@ def settings(tmp_path: Path) -> Settings:
 
 @pytest.fixture
 def client(settings: Settings, frontend_dist: Path):
-    with TestClient(create_app(settings, frontend_dist), base_url="http://localhost") as client:
+    with TestClient(
+        create_app(settings, frontend_dist, start_worker=False), base_url="http://localhost"
+    ) as client:
         yield client

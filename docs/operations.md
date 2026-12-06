@@ -687,3 +687,27 @@ bash scripts/check-tests.sh \
 리뷰 보완으로 과거 이력 fixture의 원본 슬롯을 현재 job과 계획의 slot_no로 선택하고, 문항도 해당 slot_id로 연결했습니다. 슬롯·문항 조회 순서를 뒤집은 상태에서 초안 유무 두 경우 모두 과거 계획·슬롯·문항이 일치하는 회귀 2개를 추가했습니다.
 
 리뷰 보완 후 최종 `bash scripts/check-runtime.sh`는 종료 코드 0, 총 427.904초이며 단위 634개·PostgreSQL 통합 1,067개가 실패·오류·skip 없이 통과했습니다. 기준 revision `b8c8925` 위의 미커밋 실행 코드이며 이후에는 설명·검증 기록만 갱신했습니다. 통합 pytest는 317.90초, 통합 명령 단계는 323.390초입니다. 정적/형식·호스트 Python 3.10 호환·프론트엔드 타입/린트/빌드·HTTP/DB 재연결·컨테이너 재생성·실제 custom dump/격리 복원·TTY 복원 준비/비밀번호 재설정·잘린 복원 rollback을 모두 포함합니다. 새 품질 통합 29개와 fixture 정합성 회귀 2개를 포함하며 실행한 격리 프로젝트·볼륨을 정리했습니다. 운영 앱/DB·실제 Vault/유료 LLM·Windows와 원격 CI는 변경하거나 검증하지 않았습니다.
+
+### 생성·replay 영속 실행기 검증
+
+2026-12-06 기존 생성·replay 작업을 FastAPI lifespan에서 자동 처리하도록 연결했습니다. 단일 Uvicorn 프로세스의 실행기 하나가 매 주기에 DB/schema 준비를 검사하고 replay → 생성/만료 순서로 처리합니다. 기본 주기는 1초, 일반 오류 뒤에는 5초이며 다음 실행 시각은 기존 DB 원장을 따릅니다. 새 일일 세션·작업을 만들지 않고 복원/예산 보류를 자동 해제하지 않습니다. 자세한 점유·오류·종료 계약은 [실행기 설계](design/quiz-and-learning.md#320-생성replay-영속-실행기와-앱-수명주기의-구현-계약)를 따릅니다.
+
+기존 설치·migration·Compose 기동 명령을 그대로 사용합니다. 새 서비스·migration·운영 의존성·비밀 환경변수는 없습니다. 운영 앱은 현재 무료 replay와 전날 미공개 생성의 만료만 처리하며, 실제 LLM/비용 연결 전의 당일 생성은 보존합니다. 개발/테스트에서 앱 factory에 대역과 `scripted_generation_allowed=True`를 함께 명시한 경우에만 기존 생성 호출 서비스를 실행합니다. 새 HTTP 출제 경로나 실제 사용 가능한 퀴즈 화면을 제공하는 단계는 아닙니다.
+
+`learning_worker_started`·`learning_worker_stopped`·`learning_worker_deferred` 이벤트로 실행 수명과 오류를 확인할 수 있습니다. 오류 로그는 기존 JSON formatter를 사용해 안전한 code·예외 종류·프레임만 남기고 응답/노트/비밀값·예외 메시지는 기록하지 않습니다. Compose app의 종료 유예는 45초이며 정상 종료는 현재 작업을 마친 뒤 연결 풀을 정리합니다. 유예를 넘겨 강제 종료되면 다음 시작에서 lease가 만료된 같은 작업을 회수합니다. 현재 생성/통신 시도·성공 문항·replay 원본을 지우거나 초기화하지 않습니다. 운영 환경의 WSL/Windows 재시작은 이번 변경으로 다시 실행하지 않았습니다.
+
+중간 DB 상태를 고정하는 기존 HTTP 테스트는 factory의 `start_worker=False`를 명시하고, 실행기 수명주기·DB 통합 테스트는 실행기를 켜서 검증합니다. 최초 집중 실행은 단위 639개를 통과했으나 새 통합 테스트 4개가 실패했습니다. 복원 함수의 Engine 입력을 Session으로 잘못 사용한 두 곳·기존 fixture 작업 수 가정 한 곳과, 차단 이슈가 새 FULL만으로 해제된다는 잘못된 테스트 전제를 수정했습니다. 마지막 사례는 같은 내용의 명시적 새 검증 revision으로 검증 철회를 회복하는 시나리오로 바꿨으며 기존 차단 정책을 변경하지 않았습니다.
+
+보완 후 다음 집중 명령은 단위 639개·통합 108개(실행기 27개·기존 생성 서비스 45개·replay 게시 36개)를 실패·오류·skip 없이 통과했습니다. due/재시작/회수·통신/품질 한도·성공 보존·현재 근거·복원 보류·동시 실행·실제 잠금 건너뛰기·점유 rollback·계산 중 lease 갱신·기본 앱 수명주기의 실제 replay 처리를 확인했습니다.
+
+```bash
+bash scripts/check-tests.sh \
+  tests/integration/test_learning_worker_generation.py \
+  tests/integration/test_learning_worker_replay.py \
+  tests/integration/test_quiz_generation_service.py \
+  tests/integration/test_learning_replay_publication.py
+```
+
+집중 검증 뒤 기존 Database.readiness_code를 매 주기에 재사용해 DB 연결 또는 migration head가 준비되지 않았을 때 작업을 시작하지 않는 경계를 추가하고 단위 회귀 2개를 보완했습니다.
+
+최종 `bash scripts/check-runtime.sh`는 종료 코드 0, 총 444.709초이며 단위 641개·PostgreSQL 통합 1,094개가 실패·오류·skip 없이 통과했습니다. 실행기 단위 7개·통합 27개를 포함합니다. 기준 revision `d36512a` 위의 미커밋 실행 코드이며 이후에는 설명·검증 기록만 갱신했습니다. 통합 pytest는 336.36초, 통합 명령 단계는 342.192초입니다. 정적/형식·호스트 Python 3.10 호환·프론트엔드 타입/린트/빌드·HTTP/DB 재연결·컨테이너 재생성·실제 custom dump/격리 복원·TTY 복원 준비/비밀번호 재설정·잘린 복원 rollback을 모두 포함합니다. 실행한 격리 프로젝트·볼륨을 정리했으며 새 스키마가 없어 기존 백업 대상을 유지했습니다. 실제 Vault·유료 LLM·운영 앱/DB·Windows와 원격 CI는 변경하거나 검증하지 않았습니다.

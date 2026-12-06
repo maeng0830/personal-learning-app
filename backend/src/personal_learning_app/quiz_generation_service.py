@@ -165,6 +165,19 @@ def _finish(engine, claim, attempt_id, value):
     return result
 
 
+def check_scripted_permission(settings, learning_llm, budget_allowed):
+    if settings.app_env not in {"development", "test"}:
+        raise QuizStorageError("SCRIPTED_EXECUTION_FORBIDDEN")
+    if learning_llm is None:
+        raise QuizStorageError("NOT_CONFIGURED")
+    if type(learning_llm) is not ScriptedLearningLlmClient:
+        raise QuizStorageError("SCRIPTED_CLIENT_REQUIRED")
+    if type(budget_allowed) is not bool:
+        raise QuizStorageError("GENERATION_PERMISSION_INVALID")
+    if not budget_allowed:
+        raise QuizStorageError("BUDGET_UNAVAILABLE")
+
+
 async def generate_scripted_drafts(
     engine: Engine,
     claim: GenerationExecutionClaim,
@@ -177,16 +190,7 @@ async def generate_scripted_drafts(
     budget_allowed: bool,
 ) -> GenerationCallResult:
     """명시적 개발/테스트 허가로 한 번 실행합니다. 자동 재시도나 공개는 없습니다."""
-    if settings.app_env not in {"development", "test"}:
-        raise QuizStorageError("SCRIPTED_EXECUTION_FORBIDDEN")
-    if learning_llm is None:
-        raise QuizStorageError("NOT_CONFIGURED")
-    if type(learning_llm) is not ScriptedLearningLlmClient:
-        raise QuizStorageError("SCRIPTED_CLIENT_REQUIRED")
-    if type(budget_allowed) is not bool:
-        raise QuizStorageError("GENERATION_PERMISSION_INVALID")
-    if not budget_allowed:
-        raise QuizStorageError("BUDGET_UNAVAILABLE")
+    check_scripted_permission(settings, learning_llm, budget_allowed)
     prepared, duplicate = await asyncio.to_thread(
         _prepare, engine, claim, request_id, attempt_id, slot_nos
     )
