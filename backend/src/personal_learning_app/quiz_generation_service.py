@@ -113,6 +113,8 @@ def _prepare(engine, claim, request_id, attempt_id, slot_nos):
         _check_current_knowledge(session, request)
         window = timedelta(seconds=SCRIPTED_CALL_TIMEOUT_SECONDS + CALL_COMMIT_MARGIN_SECONDS)
         if get_generation_attempt(session, attempt_id) is None:
+            if job.next_run_at > _now(session):
+                raise QuizStorageError("GENERATION_RETRY_NOT_DUE")
             if job.lease_expires_at - _now(session) < window:
                 renew_generation(session, claim)
             if job.lease_expires_at - _now(session) < window:
