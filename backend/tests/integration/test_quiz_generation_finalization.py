@@ -296,7 +296,26 @@ def test_retry_after_beyond_deadline_ends_without_another_call(finishing, has_it
 def test_duplicate_drafts_are_held_without_rewriting_successful_ledger(finishing):
     p = finishing
     add_second_slot(p)
-    invoke(p, client(p, items=[generated_item(), generated_item(2)]), slot_nos=(1, 2))
+    quiz_generation_service._prepare(p.engine, p.claim, p.request_id, p.attempt_id, (1, 2))
+    with Session(p.engine) as session, session.begin():
+        values = tuple(
+            validate_slot_item(slot, generated_item(slot.slot_no)) for slot in p.plan.slots
+        )
+        finish_generation_attempt(
+            session,
+            p.claim,
+            p.attempt_id,
+            GenerationResult(items=values, failures=(), usage=None),
+        )
+        for value in values:
+            store_generated_item(
+                session,
+                p.job_id,
+                value.slot_no,
+                value,
+                execution_token=p.claim.execution_token,
+                recovery_epoch=p.claim.recovery_epoch,
+            )
     before = database_state(p.engine)
     with pytest.raises(QuizStorageError, match="GENERATION_QUALITY_PENDING"):
         finish(p)
@@ -305,6 +324,12 @@ def test_duplicate_drafts_are_held_without_rewriting_successful_ledger(finishing
 
 def add_history(p, age, *, published=True, invalidated=False):
     before = database_state(p.engine)
+    source_slot = next(
+        s
+        for s in before["quiz_slots"]
+        if s["generation_job_id"] == p.job_id and s["slot_no"] == p.plan.slots[0].slot_no
+    )
+    source_item = next((i for i in before["quiz_items"] if i["slot_id"] == source_slot["id"]), None)
     at = p.now - age
     day, deadline = session_window(at)
     daily_id, job_id, slot_id, item_id = (uuid4() for _ in range(4))
@@ -325,23 +350,34 @@ def add_history(p, age, *, published=True, invalidated=False):
                 id=job_id,
                 session_id=daily_id,
                 status="SUCCEEDED" if published else "QUEUED",
-                input_snapshot=p.plan.model_copy(update={"selected_at": at}).model_dump(
-                    mode="json"
-                ),
+                input_snapshot=p.plan.model_copy(
+                    update={"selected_at": at, "slots": (p.plan.slots[0],)}
+                ).model_dump(mode="json"),
             )
         )
         connection.execute(
             insert(QuizSlot).values(
-                before["quiz_slots"][0]
+                source_slot
                 | dict(
                     id=slot_id,
                     generation_job_id=job_id,
+                    status="VALIDATED",
                 )
             )
         )
         connection.execute(
             insert(QuizItem).values(
-                before["quiz_items"][0]
+                (
+                    source_item
+                    if source_item is not None
+                    else dict(
+                        version=1,
+                        format=p.output["format"],
+                        estimated_b=p.plan.slots[0].item_estimated_b,
+                        data=p.output,
+                        parameters_snapshot=p.plan.parameters.model_dump(mode="json"),
+                    )
+                )
                 | dict(
                     id=item_id,
                     slot_id=slot_id,
@@ -350,6 +386,42 @@ def add_history(p, age, *, published=True, invalidated=False):
                 )
             )
         )
+
+
+@pytest.mark.parametrize("has_drafts", [False, True])
+def test_history_fixture_matches_plan_slot_and_item_regardless_of_row_order(
+    finishing, monkeypatch, has_drafts
+):
+    p = finishing
+    add_second_slot(p)
+    if has_drafts:
+        invoke(
+            p,
+            client(
+                p,
+                items=[generated_item(), generated_item(2, question="다른 개발용 질문입니다.")],
+            ),
+            slot_nos=(1, 2),
+        )
+    read_state = database_state
+
+    def reordered(engine):
+        state = read_state(engine)
+        state["quiz_slots"].sort(key=lambda s: s["slot_no"], reverse=True)
+        state["quiz_items"].sort(key=lambda i: i["data"]["slot_no"], reverse=True)
+        return state
+
+    monkeypatch.setattr(f"{__name__}.database_state", reordered)
+    add_history(p, timedelta(days=1))
+    after = read_state(p.engine)
+    history_job = next(j for j in after["quiz_generation_jobs"] if j["id"] != p.job_id)
+    history_slot = next(
+        s for s in after["quiz_slots"] if s["generation_job_id"] == history_job["id"]
+    )
+    history_item = next(i for i in after["quiz_items"] if i["slot_id"] == history_slot["id"])
+    assert history_slot["slot_no"] == 1
+    assert history_job["input_snapshot"]["slots"] == [history_slot["input_snapshot"]]
+    assert history_item["data"] == p.output
 
 
 @pytest.mark.parametrize(

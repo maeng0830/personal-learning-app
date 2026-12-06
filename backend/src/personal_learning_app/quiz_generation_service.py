@@ -15,13 +15,14 @@ from personal_learning_app.knowledge_models import (
     KnowledgeClaim,
     KnowledgeClaimVersion,
 )
-from personal_learning_app.learning_llm import LearningLlmError
+from personal_learning_app.learning_llm import GenerationResult, LearningLlmError
 from personal_learning_app.learning_llm_testing import ScriptedLearningLlmClient
 from personal_learning_app.learning_models import QuizItem, QuizSlot
 from personal_learning_app.quiz_generation_execution import (
     GenerationExecutionClaim,
     renew_generation,
 )
+from personal_learning_app.quiz_generation_quality import filter_generation_quality
 from personal_learning_app.quiz_generation_requests import (
     _boundary,
     _load_request,
@@ -136,6 +137,14 @@ def _prepare(engine, claim, request_id, attempt_id, slot_nos):
 def _finish(engine, claim, attempt_id, value):
     with Session(engine) as session, session.begin():
         control, daily, job, plan = _context(session, claim)
+        current = get_generation_attempt(session, attempt_id)
+        if (
+            current is not None
+            and current.status == "STARTED"
+            and isinstance(value, GenerationResult)
+        ):
+            request = _load_request(session, job.id, plan, current.request_id)
+            value = filter_generation_quality(session, job.id, request, value, _now(session))
         attempt = finish_generation_attempt(session, claim, attempt_id, value)
         if attempt.result is not None:
             request = _load_request(session, job.id, plan, attempt.request_id)

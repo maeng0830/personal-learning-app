@@ -1,10 +1,7 @@
 """비공개 생성 결과를 검사하고 세션과 작업을 한 트랜잭션으로 마감합니다."""
 
-import json
-import unicodedata
 from dataclasses import dataclass
 from datetime import timedelta
-from hashlib import sha256
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -19,6 +16,10 @@ from personal_learning_app.learning_models import (
     QuizSlot,
 )
 from personal_learning_app.quiz_generation_execution import GenerationExecutionClaim
+from personal_learning_app.quiz_generation_quality import (
+    question_fingerprint,
+    recent_question_fingerprints,
+)
 from personal_learning_app.quiz_generation_requests import _last_attempt, _load_request, _result
 from personal_learning_app.quiz_generation_retry import _inspect
 from personal_learning_app.quiz_generation_service import (
@@ -43,19 +44,6 @@ class GenerationFinalization:
     generation_status: str
     item_ids: tuple[UUID, ...]
     closed_reason: str | None
-
-
-def question_fingerprint(value: dict) -> str:
-    """보기 순서·ID·정답을 제외하고 정규화한 질문과 보기 본문을 비교합니다."""
-
-    def normalized(text):
-        return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
-
-    content = [
-        normalized(value["question"]),
-        sorted(normalized(choice["text"]) for choice in value.get("choices", [])),
-    ]
-    return sha256(json.dumps(content, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 def _check_drafts(session, claim, plan):
@@ -133,18 +121,7 @@ def _check_drafts(session, claim, plan):
         update={"slots": tuple(s for s in plan.slots if s.slot_no in numbers)}
     )
     _check_current_knowledge(session, publication_plan)
-    recent = session.scalars(
-        select(QuizItem.data)
-        .join(QuizSlot, QuizSlot.id == QuizItem.slot_id)
-        .join(QuizGenerationJob, QuizGenerationJob.id == QuizSlot.generation_job_id)
-        .join(DailySession, DailySession.id == QuizGenerationJob.session_id)
-        .where(
-            DailySession.published_at > _now(session) - timedelta(days=30),
-            QuizSlot.status == "VALIDATED",
-            QuizGenerationJob.id != claim.job_id,
-        )
-    )
-    seen = {question_fingerprint(value) for value in recent}
+    seen = recent_question_fingerprints(session, claim.job_id, _now(session))
     for item in items:
         fingerprint = question_fingerprint(item.data)
         if fingerprint in seen:
