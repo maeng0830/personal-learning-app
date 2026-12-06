@@ -3,7 +3,7 @@ from copy import deepcopy
 import pytest
 from learning_llm_helpers import generated_item
 
-from personal_learning_app.quiz_generation_finalization import question_fingerprint
+from personal_learning_app.quiz_generation_quality import question_fingerprint
 
 
 @pytest.mark.parametrize("change", ["whitespace", "unicode", "choices", "metadata"])

@@ -404,7 +404,11 @@ def test_batch_keeps_successful_draft_and_only_regenerates_failed_slot(running):
     assert len(result.item_ids) == 1 and result.failed_slot_nos == (2,)
     before = database_state(p.engine)
     p.request_id, p.attempt_id = uuid4(), uuid4()
-    result = invoke(p, client(p, items=[generated_item(2)]), slot_nos=(2,))
+    result = invoke(
+        p,
+        client(p, items=[generated_item(2, question="두 번째 개발용 질문입니다.")]),
+        slot_nos=(2,),
+    )
     after = database_state(p.engine)
     assert len(result.item_ids) == 1 and not result.failed_slot_nos
     assert before["quiz_items"][0] in after["quiz_items"]

@@ -223,7 +223,11 @@ def test_partial_success_keeps_draft_and_schedules_only_failed_slot(retrying):
     next_call = schedule(p)
     assert next_call.slot_nos == (2,) and next_call.request_id != p.request_id
     resume(p, next_call)
-    assert invoke(p, client(p, items=[generated_item(2)]), slot_nos=(2,)).item_ids
+    assert invoke(
+        p,
+        client(p, items=[generated_item(2, question="두 번째 개발용 질문입니다.")]),
+        slot_nos=(2,),
+    ).item_ids
     assert schedule(p).action == "COMPLETE"
     after = database_state(p.engine)
     assert before["quiz_items"][0] in after["quiz_items"]
@@ -549,11 +553,15 @@ def test_unregistered_slots_are_bounded_to_four_and_validated_slots_are_not_repe
     first_call = schedule(p)
     assert first_call.slot_nos == (1, 2, 3, 4)
     resume(p, first_call)
-    invoke(p, client(p, items=[generated_item(n) for n in (1, 2, 3, 4)]), slot_nos=(1, 2, 3, 4))
+    invoke(
+        p,
+        client(p, items=[generated_item(n, question=f"개발용 질문 {n}") for n in (1, 2, 3, 4)]),
+        slot_nos=(1, 2, 3, 4),
+    )
     second_call = schedule(p)
     assert second_call.slot_nos == (5,)
     resume(p, second_call)
-    invoke(p, client(p, items=[generated_item(5)]), slot_nos=(5,))
+    invoke(p, client(p, items=[generated_item(5, question="개발용 질문 5")]), slot_nos=(5,))
     assert schedule(p).action == "COMPLETE"
     after = database_state(p.engine)
     assert len(after["quiz_items"]) == 5

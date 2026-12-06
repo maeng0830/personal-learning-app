@@ -53,11 +53,11 @@ def generation_request(*slots, request_id=None):
     )
 
 
-def generated_item(number=1, *, subjective=False):
+def generated_item(number=1, *, subjective=False, question=None):
     result = {
         "slot_no": number,
         "format": "SUBJECTIVE" if subjective else "MCQ",
-        "question": "개발용 가상 질문입니다.",
+        "question": "개발용 가상 질문입니다." if question is None else question,
         "explanation": "개발용 가상 해설입니다.",
         "claim_ids": [context().claim.claim_id],
         "self_check_passed": True,
