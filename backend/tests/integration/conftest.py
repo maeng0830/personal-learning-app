@@ -80,7 +80,7 @@ def migrated_engine(database_engine):
 def knowledge_client(database_settings, migrated_engine, frontend_dist, tmp_path):
     settings = database_settings.model_copy(update={"knowledge_export_dir": tmp_path})
     with TestClient(
-        create_app(settings, frontend_dist),
+        create_app(settings, frontend_dist, start_worker=False),
         base_url=settings.app_origin,
         headers={"Origin": settings.app_origin},
     ) as client:

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -18,7 +19,9 @@ from personal_learning_app.auth import AuthError
 from personal_learning_app.db import Database
 from personal_learning_app.knowledge_imports import KnowledgeImportError
 from personal_learning_app.learning_llm import LearningLlmClient
+from personal_learning_app.learning_worker import LearningWorker, complete_before_cancel
 from personal_learning_app.logging import configure_logging
+from personal_learning_app.quiz_generation_service import check_scripted_permission
 from personal_learning_app.settings import BACKEND_DIR, Settings, load_settings
 
 logger = logging.getLogger(__name__)
@@ -29,6 +32,8 @@ def create_app(
     frontend_dist: Path | None = None,
     *,
     learning_llm: LearningLlmClient | None = None,
+    scripted_generation_allowed: bool = False,
+    start_worker: bool = True,
 ) -> FastAPI:
     if os.geteuid() == 0:
         raise RuntimeError("Run the application as a non-root user")
@@ -38,6 +43,10 @@ def create_app(
             raise RuntimeError("Learning LLM injection is restricted to development and test")
         if not isinstance(learning_llm, LearningLlmClient):
             raise TypeError("LearningLlmClient implementation required")
+    if type(scripted_generation_allowed) is not bool or type(start_worker) is not bool:
+        raise TypeError("Explicit boolean worker permissions required")
+    if scripted_generation_allowed:
+        check_scripted_permission(settings, learning_llm, scripted_generation_allowed)
     frontend_dist = frontend_dist or BACKEND_DIR.parent / "frontend" / "dist"
     if not (frontend_dist / "index.html").is_file():
         raise RuntimeError("Frontend build is missing")
@@ -45,13 +54,26 @@ def create_app(
         raise RuntimeError("Export directory is not readable")
     configure_logging()
     database = Database(settings)
+    worker = LearningWorker(
+        database,
+        settings,
+        learning_llm=learning_llm,
+        budget_allowed=scripted_generation_allowed,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        stop = asyncio.Event()
+        task = asyncio.create_task(worker.run(stop)) if start_worker else None
         try:
             yield
         finally:
-            database.engine.dispose()
+            stop.set()
+            try:
+                if task is not None:
+                    await complete_before_cancel(task)
+            finally:
+                database.engine.dispose()
 
     development = settings.app_env == "development"
     app = FastAPI(
@@ -63,6 +85,7 @@ def create_app(
     app.state.database = database
     app.state.settings = settings
     app.state.learning_llm = learning_llm
+    app.state.learning_worker = worker
 
     @app.exception_handler(AuthError)
     def auth_error(request: Request, error: AuthError) -> JSONResponse:
