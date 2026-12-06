@@ -86,6 +86,24 @@ def test_inspection_is_read_only_and_initial_request_is_registered_once_without_
     assert schedule(p).action == "COMPLETE"
 
 
+def test_unstarted_request_audit_time_does_not_override_persisted_schedule(retrying):
+    p = retrying
+
+    def audit_time(conn, statement, multiparams, params, execution_options):
+        if getattr(statement, "is_insert", False) and statement.table.name == "generation_requests":
+            statement = statement.values(created_at=p.now + timedelta(hours=1))
+        return statement, multiparams, params
+
+    event.listen(p.engine, "before_execute", audit_time, retval=True)
+    try:
+        scheduled = schedule(p)
+    finally:
+        event.remove(p.engine, "before_execute", audit_time)
+    assert database_state(p.engine)["generation_requests"][0]["created_at"] > scheduled.next_run_at
+    resume(p, scheduled)
+    assert invoke(p, client(p)).item_ids
+
+
 @pytest.mark.parametrize("retry_after,delay", [(None, 2.75), (10, 10)])
 def test_transport_schedule_preserves_request_jitter_and_retry_after_across_new_sessions(
     retrying, monkeypatch, retry_after, delay
