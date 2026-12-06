@@ -26,7 +26,6 @@ from personal_learning_app.quiz_generation_requests import (
     _last_attempt,
     _load_request,
     _result,
-    get_generation_request,
     register_generation_request,
 )
 from personal_learning_app.quiz_generation_service import (
@@ -99,7 +98,7 @@ def _inspect(session, claim, job, plan):
         request, last = requests[link.request_id]
         numbers = tuple(s.slot_no for s in request.slots)
         if last is None:
-            due = get_generation_request(session, request.request_id).created_at
+            due = job.next_run_at
             candidates[request.request_id] = True, due, numbers
         elif last.status == "STARTED" and last.execution_token == claim.execution_token:
             active.append((request.request_id, numbers))
