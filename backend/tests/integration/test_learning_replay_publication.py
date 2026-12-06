@@ -145,7 +145,9 @@ def test_new_full_rejects_old_heads_but_allows_same_content_reverification(ready
 
 
 @pytest.mark.parametrize("change", ["hash", "removed", "revoked", "block", "study"])
-def test_current_knowledge_change_holds_publication_without_erasing_or_excluding(ready, change):
+def test_current_knowledge_change_excludes_permanent_facts_and_holds_uncertain_context(
+    ready, change
+):
     p = ready
     document = document_for(revision=43, empty=change == "removed")
     if change != "removed":
@@ -170,12 +172,22 @@ def test_current_knowledge_change_holds_publication_without_erasing_or_excluding
             core["blocking_issue_refs"] = ["issue:demo:blocked"]
         if change == "study":
             core["study"]["quiz_eligible"] = False
+    original = database_state(p.engine)
     apply(p.engine, document)
     calculation = calculate(p)
     before = database_state(p.engine)
-    with pytest.raises(QuizStorageError, match="REPLAY_KNOWLEDGE_PENDING"):
+    assert before["responses"] == original["responses"]
+    assert all(row in before["grading_outcomes"] for row in original["grading_outcomes"])
+    if change == "study":
+        with pytest.raises(QuizStorageError, match="REPLAY_KNOWLEDGE_PENDING"):
+            publish(p, calculation)
+        assert database_state(p.engine) == before
+    else:
+        assert calculation.projection == LearningProjection((), ())
         publish(p, calculation)
-    assert database_state(p.engine) == before
+        with Session(p.engine) as session:
+            # fixture에는 채점 응답과 미채점 응답이 하나씩 있어 두 제외 이벤트가 생깁니다.
+            assert session.get(LearningControl, 1).published_source_version == 3
 
 
 def test_disabled_blocked_scope_and_simple_evidence_expiry_preserve_past_effect(ready):
@@ -451,9 +463,12 @@ def test_every_fixed_core_claim_is_checked_even_when_first_claim_is_still_valid(
         release_learning_replay(session, good.source.claim)
     calculation = calculate(p)
     before = database_state(p.engine)
-    with pytest.raises(QuizStorageError, match="REPLAY_KNOWLEDGE_PENDING"):
-        publish(p, calculation)
-    assert database_state(p.engine) == before
+    assert calculation.projection == LearningProjection((), ())
+    publish(p, calculation)
+    after = database_state(p.engine)
+    assert after["responses"] == before["responses"]
+    assert after["grading_outcomes"] == before["grading_outcomes"]
+    assert after["learning_control"][0]["published_source_version"] == 3
 
 
 def test_restore_preserves_published_values_and_final_job_but_requires_rebuild(ready):

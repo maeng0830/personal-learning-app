@@ -66,7 +66,7 @@ from personal_learning_app.recovery import prepare_restore
 pytestmark = pytest.mark.integration
 
 
-def wait_for_control(engine, future):
+def wait_for_control(engine, future, *, table="learning_control"):
     deadline = monotonic() + 5
     while monotonic() < deadline:
         with engine.connect() as connection:
@@ -75,14 +75,14 @@ def wait_for_control(engine, future):
                     "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
                     "WHERE datname=current_database() "
                     "AND pid<>pg_backend_pid() AND wait_event_type='Lock' "
-                    "AND query LIKE '%learning_control%')"
-                )
+                    "AND query LIKE :query_pattern)"
+                ).bindparams(query_pattern=f"%{table}%")
             )
         if waiting:
             return
         assert not future.done()
         sleep(0.02)
-    pytest.fail("Expected actual PostgreSQL learning_control lock contention")
+    pytest.fail(f"Expected actual PostgreSQL {table} lock contention")
 
 
 @pytest.mark.parametrize("prepared", [False], indirect=True)

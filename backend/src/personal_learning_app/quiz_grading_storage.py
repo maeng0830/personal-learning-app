@@ -9,6 +9,7 @@ from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
 
 from personal_learning_app.db import require_transaction
+from personal_learning_app.knowledge_eligibility import lock_knowledge_state
 from personal_learning_app.learning_models import GradingJob, QuizResponse
 from personal_learning_app.quiz import session_window
 from personal_learning_app.quiz_grading import GradingPlan
@@ -91,6 +92,7 @@ def store_subjective_response(
     if submission.answer.format != "SUBJECTIVE":
         raise QuizStorageError("SUBJECTIVE_REQUIRED")
     with session.no_autoflush:
+        lock_knowledge_state(session)
         control = _lock_control(session)
         existed = get_response(session, item_id=item_id) is not None
         response = store_response(session, item_id, submission)

@@ -498,6 +498,13 @@ def finish_import(
                 raise KnowledgeImportError("SCOPE_OWNERSHIP_CONFLICT")
         old_concepts = _versions(session, KnowledgeConceptVersion, "concept_id", concepts)
         old_claims = _versions(session, KnowledgeClaimVersion, "claim_id", claims)
+        changed_claim_ids = tuple(
+            key
+            for key in claims
+            if key not in claim_data
+            or key not in old_claims
+            or old_claims[key].data != claim_data[key]
+        )
         changes = {
             "concepts": _changes(concepts, old_concepts, concept_data, row.scope_key),
             "claims": _changes(claims, old_claims, claim_data, row.scope_key),
@@ -536,11 +543,17 @@ def finish_import(
                     identity.active = data[key].get("active", True)
                 elif identity.owner_scope_key == row.scope_key:
                     identity.owner_scope_key, identity.active = None, False
-        if row.lease_expires_at <= _clock(session):
-            raise KnowledgeImportError("IMPORT_REPLACED")
+        lease_expires_at = row.lease_expires_at
         row.current_import_id, row.sync_state = import_id, "READY"
         row.requires_new_revision, row.last_error_code = False, None
         _clear_lease(row)
+        session.flush()
+        # 현재 게이트가 이 모듈의 오류 타입을 사용하므로 연동 경계에서 가져옵니다.
+        from personal_learning_app.quiz_invalidation import invalidate_import_items
+
+        invalidate_import_items(session, vault_id=row.vault_id, claim_ids=changed_claim_ids)
+        if lease_expires_at <= _clock(session):
+            raise KnowledgeImportError("IMPORT_REPLACED")
         session.flush()
         return ImportResult(
             import_id,

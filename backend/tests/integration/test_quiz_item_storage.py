@@ -460,11 +460,19 @@ def test_import_and_restore_preserve_old_artifacts_and_block_new_results(prepare
         revision=2, status="CONTRADICTED", record_id="verification:demo:ready-only:2"
     )
     apply(p.engine, changed)
+    imported = database_state(p.engine)
+    item = imported["quiz_items"][0]
+    assert item["invalidated_at"] is not None and item["invalidation_reason"]
+    assert item == before["quiz_items"][0] | {
+        "invalidated_at": item["invalidated_at"],
+        "invalidation_reason": item["invalidation_reason"],
+    }
     with Session(p.engine) as session, session.begin():
         update_scope(session, "knowledge", expected_configuration_version=1, enabled=False)
     prepare_restore(p.engine)
     after = database_state(p.engine)
-    for table in ("quiz_slots", "quiz_items", "quiz_item_claims"):
+    assert after["quiz_items"] == imported["quiz_items"]
+    for table in ("quiz_slots", "quiz_item_claims"):
         assert after[table] == before[table]
     with Session(p.engine) as session:
         assert (

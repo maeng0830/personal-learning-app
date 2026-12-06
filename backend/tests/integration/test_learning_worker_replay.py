@@ -86,17 +86,26 @@ def test_changed_source_is_deferred_and_rebuilt_from_latest_input(replaying, mon
     assert after["responses"] == before["responses"]
 
 
-def test_current_knowledge_block_preserves_events_until_gate_reopens(replaying):
+@pytest.mark.parametrize("change", ["study", "withdrawn"])
+def test_current_knowledge_holds_uncertain_context_and_replays_permanent_exclusion(
+    replaying, change
+):
     p = replaying
     document = document_for(revision=43)
     document["claims"][0]["verification"].update(
-        revision=2, status="CONTRADICTED", record_id="verification:demo:ready-only:2"
+        revision=2,
+        status="CONTRADICTED" if change == "withdrawn" else "VERIFIED",
+        record_id="verification:demo:ready-only:2",
     )
+    if change == "study":
+        document["claims"][0]["study"]["quiz_eligible"] = False
     apply(p.engine, document)
     before = database_state(p.engine)
-    assert tick(p)
+    assert tick(p) == (change == "study")
     after = database_state(p.engine)
-    assert after["learning_replay_jobs"][0]["status"] == "RETRY_WAIT"
+    assert after["learning_replay_jobs"][0]["status"] == (
+        "RETRY_WAIT" if change == "study" else "SUCCEEDED"
+    )
     for key in (
         "learning_unit_states",
         "recipe_states",
@@ -112,7 +121,14 @@ def test_current_knowledge_block_preserves_events_until_gate_reopens(replaying):
     apply(p.engine, verified)
     p.now += timedelta(seconds=5)
     assert not tick(p)
-    assert database_state(p.engine)["learning_replay_jobs"][0]["status"] == "SUCCEEDED"
+    final = database_state(p.engine)
+    assert final["learning_replay_jobs"][0]["status"] == "SUCCEEDED"
+    assert final["learning_control"][0]["published_source_version"] == (
+        1 if change == "study" else 3
+    )
+    if change == "withdrawn":
+        assert final["learning_unit_states"] == final["recipe_states"] == []
+        assert final["learning_events"] == before["learning_events"]
 
 
 def test_worker_renews_lease_during_connection_free_calculation(replaying, monkeypatch):

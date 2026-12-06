@@ -55,12 +55,17 @@ def identities(engine):
 
 
 def test_upgrade_and_downgrade_preserve_existing_knowledge_and_auth(
-    database_engine, migration_command
+    database_engine, migration_command, monkeypatch
 ):
     subprocess.run(migration_command[:-1] + ["0005_import_tokens"], check=True, capture_output=True)
     initialize_admin(database_engine, "test-only-learning-migration-password")
     register(database_engine)
-    original = apply(database_engine, document_for())
+    # 이전 스키마의 지식 fixture에는 아직 없는 문항/학습 효과 연동을 실행하지 않습니다.
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "personal_learning_app.quiz_invalidation.invalidate_import_items", lambda *a, **k: None
+        )
+        original = apply(database_engine, document_for())
     with Session(database_engine) as session:
         password_hash = session.get(AdminCredential, 1).password_hash
     for _ in range(2):

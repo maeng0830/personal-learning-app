@@ -134,7 +134,8 @@ with Session(database.engine) as session, session.begin():
     assert job.recovery_epoch is job.recovery_previous_status is job.recovery_approved_at is None
     control = session.get(LearningControl, 1)
     assert not control.recovery_required and control.projection_rebuild_required
-    assert control.source_version == 2 and control.published_source_version == 1
+    assert control.source_version == (3 if SOURCE_ADVANCED else 2)
+    assert control.published_source_version == 1
     unit_state = session.get(LearningUnitState, UUID(int=4001))
     recipe_state = session.get(RecipeState, UUID(int=4002))
     assert unit_state.source_version == recipe_state.source_version == 1
@@ -172,6 +173,9 @@ with Session(database.engine) as session, session.begin():
     assert stored.item.parameters_snapshot == job.input_snapshot["parameters"]
     assert stored.item.estimated_b == job.input_snapshot["slots"][0]["item_estimated_b"]
     assert len(stored.claims) == 1
+    assert (stored.item.invalidated_at is not None) == SOURCE_ADVANCED
+    if SOURCE_ADVANCED:
+        assert stored.item.invalidation_reason == "VERIFICATION_WITHDRAWN"
     response = session.get(QuizResponse, UUID(int=6005))
     assert response.item_id == UUID(int=6004) and response.receipt_seq == 2
     assert response.submission_key == UUID(int=6006) and response.confidence == 4
@@ -179,8 +183,20 @@ with Session(database.engine) as session, session.begin():
     assert response.input_snapshot["item"] == session.get(QuizItem, UUID(int=6004)).data
     assert response.input_snapshot["parameters"] == stored.item.parameters_snapshot
     grading = session.get(GradingJob, UUID(int=6007))
-    assert grading.status == "RUNNING" and grading.execution_token == UUID(int=6008)
-    assert grading.lease_expires_at is not None
+    if SOURCE_ADVANCED:
+        assert grading.status == "CANCELLED"
+        assert grading.execution_token is grading.lease_expires_at is None
+        invalid = session.scalar(select(GradingOutcome).where(
+            GradingOutcome.response_id == response.id))
+        assert invalid.status == "INVALIDATED" and invalid.score is None
+        latest = session.scalar(select(LearningEvent).where(LearningEvent.source_version == 3))
+        assert latest.event_type == "EXCLUDED" and latest.response_id == response.id
+        assert latest.outcome_id == invalid.id and latest.receipt_seq == response.receipt_seq
+        assert latest.data["observation"]["valid"] is False
+        assert latest.data["observation"]["score"] is None
+    else:
+        assert grading.status == "RUNNING" and grading.execution_token == UUID(int=6008)
+        assert grading.lease_expires_at is not None
     assert grading.input_snapshot["request"]["response_id"] == str(response.id)
     assert grading.input_snapshot["request"]["answer"] == response.answer["text"]
     assert grading.input_snapshot["request"]["question"] == response.input_snapshot["item"]
@@ -205,7 +221,8 @@ with Session(database.engine) as session, session.begin():
     assert excluded.data["observation"]["valid"] is False
     assert excluded.data["observation"]["score"] == outcome.score
     assert session.get(QuizItem, UUID(int=7004)).invalidation_reason == "WITHDRAWN"
-    assert session.execute(text("SELECT count(*) FROM learning_events")).scalar_one() == 2
+    assert session.execute(text("SELECT count(*) FROM learning_events")).scalar_one() == (
+        3 if SOURCE_ADVANCED else 2)
     replay = session.scalar(select(LearningReplayJob).where(
         LearningReplayJob.status == "SUCCEEDED"))
     assert replay.status == "SUCCEEDED" and replay.target_source_version == 1
@@ -376,6 +393,11 @@ with tempfile.TemporaryDirectory() as directory:
         control = session.get(LearningControl, 1)
         assert control.recovery_required and control.projection_rebuild_required
         assert control.recovery_epoch == epoch
+        assert control.source_version == 3 and control.published_source_version == 1
+        grading = session.get(GradingJob, UUID(int=6007))
+        assert grading.status == "CANCELLED" and grading.recovery_previous_status is None
+        assert grading.execution_token is grading.lease_expires_at is None
+        assert grading.recovery_epoch == epoch
         job = session.get(QuizGenerationJob, UUID(int=5002))
         assert job.status == "BLOCKED_BY_RECOVERY" and job.recovery_previous_status == "RUNNING"
         assert job.execution_token is job.lease_expires_at is job.recovery_approved_at is None
@@ -388,11 +410,32 @@ with tempfile.TemporaryDirectory() as directory:
         else:
             raise AssertionError("FULL import must not resume generation")
     artifacts_after = helpers["database_state"](database.engine)
-    for name in ("quiz_slots", "quiz_items", "quiz_item_claims", "responses"):
+    for name in ("quiz_slots", "quiz_item_claims", "responses"):
         assert artifacts_after[name] == artifacts_before[name]
-    assert artifacts_after["grading_jobs"] == artifacts_before["grading_jobs"]
-    assert artifacts_after["grading_outcomes"] == artifacts_before["grading_outcomes"]
-    assert artifacts_after["learning_events"] == artifacts_before["learning_events"]
+    for original in artifacts_before["quiz_items"]:
+        current = next(row for row in artifacts_after["quiz_items"] if row["id"] == original["id"])
+        if original["invalidated_at"] is not None:
+            assert current == original
+        else:
+            assert current["invalidated_at"] is not None
+            assert current["invalidation_reason"] == "VERIFICATION_WITHDRAWN"
+            assert current == original | {"invalidated_at": current["invalidated_at"],
+                "invalidation_reason": current["invalidation_reason"]}
+    for original in artifacts_before["grading_jobs"]:
+        current = next(
+            row for row in artifacts_after["grading_jobs"] if row["id"] == original["id"])
+        assert current == original | {"status": "CANCELLED", "recovery_previous_status": None}
+    for name in ("grading_outcomes", "learning_events"):
+        assert all(row in artifacts_after[name] for row in artifacts_before[name])
+    outcomes = [row for row in artifacts_after["grading_outcomes"]
+        if row not in artifacts_before["grading_outcomes"]]
+    assert len(outcomes) == 1 and outcomes[0]["response_id"] == UUID(int=6005)
+    assert outcomes[0]["status"] == "INVALIDATED" and outcomes[0]["score"] is None
+    events = [row for row in artifacts_after["learning_events"]
+        if row not in artifacts_before["learning_events"]]
+    assert len(events) == 1 and events[0]["response_id"] == UUID(int=6005)
+    assert events[0]["event_type"] == "EXCLUDED" and events[0]["source_version"] == 3
+    assert events[0]["outcome_id"] == outcomes[0]["id"]
     assert artifacts_after["learning_replay_jobs"] == artifacts_before["learning_replay_jobs"]
     assert artifacts_after["learning_unit_states"] == artifacts_before["learning_unit_states"]
     assert artifacts_after["recipe_states"] == artifacts_before["recipe_states"]

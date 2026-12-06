@@ -8,6 +8,7 @@ from sqlalchemy import insert, select, update
 from sqlalchemy.orm import Session
 
 from personal_learning_app.db import require_transaction
+from personal_learning_app.knowledge_eligibility import lock_knowledge_state
 from personal_learning_app.learning_event_storage import _record_learning_event
 from personal_learning_app.learning_llm import (
     GenerationSlot,
@@ -115,6 +116,7 @@ def store_mcq_response(session: Session, item_id: UUID, value: object) -> Gradin
     if submission.answer.format != "MCQ":
         raise QuizStorageError("MCQ_REQUIRED")
     with session.no_autoflush:
+        lock_knowledge_state(session)
         _lock_control(session)
         existed = get_response(session, item_id=item_id) is not None
         response = store_response(session, item_id, submission)

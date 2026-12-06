@@ -8,6 +8,7 @@ from sqlalchemy import insert, select, update
 from sqlalchemy.orm import Session
 
 from personal_learning_app.db import require_transaction
+from personal_learning_app.knowledge_eligibility import lock_knowledge_state
 from personal_learning_app.learning import LearningParameters
 from personal_learning_app.learning_llm import GenerationSlot, validate_slot_item
 from personal_learning_app.learning_models import (
@@ -20,6 +21,7 @@ from personal_learning_app.learning_models import (
     QuizSlot,
 )
 from personal_learning_app.quiz import session_window
+from personal_learning_app.quiz_knowledge import require_item_knowledge
 from personal_learning_app.quiz_response import validate_submission
 from personal_learning_app.quiz_storage import (
     QuizStorageError,
@@ -50,13 +52,14 @@ def _check_open(session: Session, daily: DailySession, item: QuizItem) -> None:
 
 
 def store_response(session: Session, item_id: UUID, value: object) -> QuizResponse:
-    """내부 저장 단계입니다. 공개 API는 현재 게이트·채점/job을 같은 트랜잭션에 연결해야 합니다."""
+    """현재 게이트를 통과한 새 답변만 저장합니다. 채점/job은 호출자가 같은 트랜잭션에 연결합니다."""
     require_transaction(session)
     try:
         submission = validate_submission(value)
     except ValidationError, ValueError, TypeError:
         raise QuizStorageError("INVALID_ANSWER") from None
     with session.no_autoflush:
+        lock_knowledge_state(session)
         control = _lock_control(session)
         existing = session.scalar(
             select(QuizResponse)
@@ -95,6 +98,7 @@ def store_response(session: Session, item_id: UUID, value: object) -> QuizRespon
         if get_response(session, item_id=item_id) is not None:
             raise QuizStorageError("ALREADY_ANSWERED")
         _check_open(session, daily, item)
+        require_item_knowledge(session, item.id)
         slot = session.scalar(
             select(QuizSlot)
             .where(QuizSlot.id == item.slot_id)
@@ -189,4 +193,5 @@ def store_response(session: Session, item_id: UUID, value: object) -> QuizRespon
             .values(next_receipt_seq=control.next_receipt_seq + 1)
         )
         _check_open(session, daily, item)
+        require_item_knowledge(session, item.id)
         return response

@@ -270,6 +270,7 @@ def test_different_items_receive_commit_ordered_unique_receipts(public_item):
     second = SimpleNamespace(engine=p.engine, item_id=second_id)
     first_value, second_value = submission(), submission()
     # 첫 잠금 보유자가 아직 commit하지 않은 동안 두 번째 제출을 시작합니다.
+    # 현재 지식 게이트를 위한 Vault 잠금이 control보다 먼저 직렬화합니다.
     started = Barrier(2)
 
     def waiting_writer():
@@ -290,7 +291,7 @@ def test_different_items_receive_commit_ordered_unique_receipts(public_item):
                         text(
                             "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
                             "WHERE datname=current_database() AND pid<>pg_backend_pid() "
-                            "AND wait_event_type='Lock' AND query LIKE '%learning_control%')"
+                            "AND wait_event_type='Lock' AND query LIKE '%knowledge_vaults%')"
                         )
                     )
                 if waiting:
