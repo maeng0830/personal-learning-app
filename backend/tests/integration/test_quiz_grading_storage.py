@@ -341,7 +341,7 @@ class TestSubjectiveGradingStorage:
                             text(
                                 "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
                                 "WHERE datname=current_database() AND pid<>pg_backend_pid() "
-                                "AND wait_event_type='Lock' AND query LIKE '%learning_control%')"
+                                "AND wait_event_type='Lock' AND query LIKE '%knowledge_scopes%')"
                             )
                         )
                     if waiting:

@@ -64,14 +64,19 @@ def create(engine, plan):
 
 
 def test_migration_is_explicit_preserves_existing_data_and_seeds_only_control(
-    database_engine, migration_command
+    database_engine, migration_command, monkeypatch
 ):
     subprocess.run(
         migration_command[:-1] + ["0006_learning_identities"], check=True, capture_output=True
     )
     initialize_admin(database_engine, "test-only-quiz-migration-password")
     register(database_engine)
-    apply(database_engine, document_for())
+    # 이전 스키마의 지식 fixture에는 아직 없는 문항/학습 효과 연동을 실행하지 않습니다.
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "personal_learning_app.quiz_invalidation.invalidate_import_items", lambda *a, **k: None
+        )
+        apply(database_engine, document_for())
     with Session(database_engine) as session, session.begin():
         credential = session.get(AdminCredential, 1).password_hash
         unit_id = ensure_learning_unit(session, UNIT).id

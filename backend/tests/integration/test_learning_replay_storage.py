@@ -140,7 +140,7 @@ class TestReplayRegistration:
                 identifier = store_mcq_response(session, p.item_id, value).id
                 replay_id = session.scalar(select(LearningReplayJob.id))
                 future = pool.submit(mcq, p, value)
-                wait_for_control(p.engine, future)
+                wait_for_control(p.engine, future, table="knowledge_vaults")
             assert future.result(timeout=10) == identifier
         assert row(p)["id"] == replay_id
         assert len(database_state(p.engine)["learning_events"]) == 1
@@ -298,7 +298,7 @@ class TestReplayRegistration:
                 store_mcq_response(session, p.item_id, submission())
                 replay_id = session.scalar(select(LearningReplayJob.id))
                 future = pool.submit(prepare_restore, p.engine)
-                wait_for_control(p.engine, future)
+                wait_for_control(p.engine, future, table="knowledge_scopes")
             assert future.result(timeout=10)["blocked_replay_jobs"] == 1
         assert row(p)["id"] == replay_id and row(p)["status"] == "BLOCKED_BY_RECOVERY"
 

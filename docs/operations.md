@@ -711,3 +711,50 @@ bash scripts/check-tests.sh \
 집중 검증 뒤 기존 Database.readiness_code를 매 주기에 재사용해 DB 연결 또는 migration head가 준비되지 않았을 때 작업을 시작하지 않는 경계를 추가하고 단위 회귀 2개를 보완했습니다.
 
 최종 `bash scripts/check-runtime.sh`는 종료 코드 0, 총 444.709초이며 단위 641개·PostgreSQL 통합 1,094개가 실패·오류·skip 없이 통과했습니다. 실행기 단위 7개·통합 27개를 포함합니다. 기준 revision `d36512a` 위의 미커밋 실행 코드이며 이후에는 설명·검증 기록만 갱신했습니다. 통합 pytest는 336.36초, 통합 명령 단계는 342.192초입니다. 정적/형식·호스트 Python 3.10 호환·프론트엔드 타입/린트/빌드·HTTP/DB 재연결·컨테이너 재생성·실제 custom dump/격리 복원·TTY 복원 준비/비밀번호 재설정·잘린 복원 rollback을 모두 포함합니다. 실행한 격리 프로젝트·볼륨을 정리했으며 새 스키마가 없어 기존 백업 대상을 유지했습니다. 실제 Vault·유료 LLM·운영 앱/DB·Windows와 원격 CI는 변경하거나 검증하지 않았습니다.
+
+### import 의존 문항 무효화 검증
+
+2026-12-06 [Issue #82](https://github.com/maeng0830/personal-learning-app/issues/82)에서 지식 FULL 반영과 문항·학습 효력 변경을 연결했습니다. 새 migration·환경변수·명령·유료 호출·퀴즈 HTTP 경로는 없습니다. 기존 등록 export만 읽고 새 head와 최초 무효화·응답 EXCLUDED·source version 증가·replay 등록을 한 import 트랜잭션으로 저장합니다. 원본 문항/전체 근거와 답변·확정 점수/feedback은 보존하며 아직 결과가 없는 응답만 NULL 점수로 무효 마감합니다. 실제 계산은 기존 영속 실행기가 수행합니다.
+
+scope 비활성화·동기화 일시 차단·단순 근거 만료는 새 사용만 보류합니다. 새 답변 저장 진입점은 지식 → control 순서로 잠근 뒤 현재 게이트를 검사합니다. 읽기 전용 문항 게이트는 REPEATABLE READ snapshot에서 사용하며 자정 판정 조회도 caller의 미저장 변경을 자동 flush하지 않습니다. 전날 공개 세션의 미제출은 문항 무효화 전에 확정하고 최초 무효화 시각을 소급하거나 ABANDONED를 뒤집지 않습니다. 세부 동작과 후속 API의 보호 의무는 [구현 계약](design/quiz-and-learning.md#321-import-의존-문항-무효화와-현재-사용-게이트의-구현-계약)을 따릅니다.
+
+import POST·이력 GET의 `follow_up_status=LEARNING_REPLAY_PENDING`은 현재 전역 학습 계산 대기이며 import 실패나 해당 이력만의 고정 상태가 아닙니다. 계산 대기가 없으면 `NOT_REQUIRED`입니다. GET은 작업을 생성하지 않습니다. 복원 보류 중 새 FULL이 문항을 무효화해도 replay는 BLOCKED_BY_RECOVERY로 남으며 전역 보류와 기존 생성 승인 조건을 해제하지 않습니다.
+
+초기 집중 실행에서 READY 전환을 lease 해제보다 먼저 flush해 기존 CHECK를 위반한 문제를 수정했습니다. READY와 lease 해제를 함께 flush하고 원래 만료 시각을 보관해 마지막에 재검사합니다. 추가 테스트의 잘못된 목표값·등록 인자·lease/작업 상태 fixture도 바로잡았습니다. 기존 import 이후 검증은 새 영구 무효화의 기대값으로 갱신했으며, 학습 선언 불일치처럼 판단을 보류하는 경우와 일시 차단의 검증은 유지했습니다. 이전 스키마를 만드는 migration 테스트 세 곳은 준비용 지식 fixture에만 아직 없는 문항 연동을 끄고, 최신 schema에서 기존 인증·지식 보존을 계속 검사합니다. 동시성 검증은 새 지식 잠금이 control보다 먼저 대기하는 실제 PostgreSQL 상태를 확인합니다.
+
+보완 후 아래 두 집중 실행은 각각 단위 641개와 통합 74개·51개를 통과했습니다. 첫 실행은 문항 무효화·현재 게이트·API 최종 인증·자정 경계·다중 세션 부분 rollback·기존 replay 게시/잠금, 두 번째는 migration·실행기·생성 공개 보호와 replay 등록/복원 직렬화를 포함합니다. 전체 검증 중 추가로 발견한 기존 fixture/기대값을 수정하기 위해 이전 전체 실행은 중단했으며 전체 성공으로 기록하지 않습니다. 최종 전체 결과는 아래에 별도로 기록합니다.
+
+```bash
+bash scripts/check-tests.sh \
+  tests/integration/test_quiz_invalidation.py \
+  tests/integration/test_learning_replay_publication.py \
+  tests/integration/test_quiz_response_storage.py::test_different_items_receive_commit_ordered_unique_receipts \
+  tests/integration/test_quiz_grading_storage.py::TestSubjectiveGradingStorage::test_restore_waiting_for_registration_blocks_the_same_job
+
+bash scripts/check-tests.sh \
+  tests/integration/test_import_tokens.py::test_migration_preserves_existing_knowledge_and_auth \
+  tests/integration/test_learning_worker_replay.py \
+  tests/integration/test_quiz_generation_finalization.py::test_current_claims_hold_publication_and_import_invalidates_permanent_facts \
+  tests/integration/test_learning_replay_storage.py
+```
+
+집중 검증 후 자정 조회의 자동 flush 방지 회귀를 추가했습니다. 이후 전체 검증에서 단위 641개·통합 1,132개와 HTTP/DB 재연결은 통과했으나 백업 이후 원본 DB를 진전시키는 검증에서 실패했습니다. 검증 철회가 미완료 응답을 제외해 source version을 2에서 3으로 올리고 채점을 취소하는데도 검증 스크립트가 이전 값을 요구한 것이 원인이었습니다. 백업 시점에는 기존 RUNNING/원본/version을, 철회 반영 후에는 CANCELLED·NULL 점수의 INVALIDATED 결과·새 EXCLUDED와 version 증가를 각각 검사하도록 보완했습니다. 복원 후 재동기화도 같은 기준을 적용하되 기존 확정 결과·이벤트·projection과 복원 보류는 계속 보존하는지 확인합니다.
+
+격리 프로젝트에서 백업·복원 단계만 먼저 재실행해 실제 custom dump·격리 복원·TTY 복원 준비/비밀번호 재설정·새 FULL의 무효화/제외와 잘린 복원의 전체 rollback을 통과했습니다. 이 실행은 전체 테스트 통과로 집계하지 않습니다. 수정한 스크립트는 프로젝트의 Python 3.10 대상 Ruff/형식 검사도 통과했습니다.
+
+리뷰 반영 전 `bash scripts/check-runtime.sh`는 종료 코드 0, 총 516.332초이며 단위 641개·PostgreSQL 통합 1,132개가 실패·오류·skip 없이 통과했습니다. 새 무효화 통합 37개와 기존 실행기의 학습 선언 보류/검증 철회 제외 분리 사례를 포함합니다. 리뷰 전 실행 코드의 결과이며 기준 revision은 `d997b13`입니다. 이후 리뷰 보완과 검증은 아래에 별도로 기록합니다. 통합 pytest는 397.94초, 통합 명령 단계는 404.050초입니다. 잠금 의존성/이미지 빌드·프론트엔드 타입/린트/빌드·Python 정적/형식과 호스트 3.10 호환·HTTP/DB 재연결·컨테이너 재생성·실제 custom dump/격리 복원·TTY 복원 준비/비밀번호 재설정·재동기화 무효화/제외·잘린 복원 rollback을 모두 확인했습니다. 결과는 `.local/test-results/pla-test-runtime-5ac7a75e2d3947018d0acbda37628356/summary.json`에 있으며 실행한 격리 프로젝트·볼륨은 정리했습니다.
+
+리뷰 보완에서는 이전/신규 Claim 데이터를 먼저 비교해 변경·제거된 기존 의존성으로 대상 문항을 좁혔습니다. 변경이 없으면 학습 이력 조회와 control 잠금을 생략하며, 같은 import의 Vault 잠금 안에서는 동일 Claim/hash/학습 단위의 영구효력 판정을 재사용합니다. 캐시는 import마다 새로 만들고 제출/조회에는 적용하지 않습니다. 새 SQL 계측 사례 두 개는 동일 내용·제목 변경의 새 FULL에서 학습 이력을 읽거나 잠그지 않는지 확인하고, 다중 세션 rollback 사례는 현재 Claim 판정 조회가 문항 수만큼 반복되지 않는지 검사합니다. 제출/import 경쟁 검증도 기존 wait_for_control 헬퍼로 실제 PostgreSQL Vault 잠금 대기를 확인한 뒤 해제하도록 보완했습니다. 기존 답변/주관식 저장 설계와 아키텍처 현황도 현재 잠금·게이트 동작과 일치시켰습니다.
+
+첫 집중 실행의 주석 줄 길이 오류를 수정한 뒤, 다음 명령은 단위 641개·통합 120개를 실패·오류·skip 없이 통과했습니다. 이 집중 실행을 전체 성공으로 집계하지 않습니다.
+
+```bash
+bash scripts/check-tests.sh \
+  tests/integration/test_quiz_invalidation.py \
+  tests/integration/test_knowledge_storage.py \
+  tests/integration/test_learning_replay_publication.py
+```
+
+리뷰 반영 후 최종 `bash scripts/check-runtime.sh`는 종료 코드 0, 총 444.730초입니다. 단위 641개·PostgreSQL 통합 1,134개(무효화 통합 39개 포함)가 실패·오류·skip 없이 통과했습니다. 정적/형식·프론트엔드 타입/린트/빌드·호스트 Python 3.10 호환·HTTP/DB 재연결·컨테이너 재생성·실제 백업/격리 복원·TTY 복원 준비/비밀번호 재설정·재동기화·잘린 복원 rollback까지 성공했고 테스트 프로젝트·볼륨을 정리했습니다. 통합 pytest는 334.19초, 통합 명령 단계는 340.014초입니다. 기준 revision `d997b13` 위의 최종 실행 코드로 검증했으며 이후에는 문서 설명·결과만 갱신했습니다. 결과 파일은 `.local/test-results/pla-test-runtime-9f2388f3ac974a02b086b18ae4369760/summary.json`입니다.
+
+실제 Vault·유료 LLM·운영 앱/DB·WSL/Windows 재시작과 원격 CI는 이번 작업에서 실행하지 않았습니다. 공개 Today·문항/제출/결과 API와 화면, 미생성 고정 슬롯의 EMPTY 마감·명시적 복원 재개는 후속 단계입니다.

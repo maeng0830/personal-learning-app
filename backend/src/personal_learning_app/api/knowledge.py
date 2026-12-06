@@ -40,6 +40,7 @@ from personal_learning_app.knowledge_imports import (
     update_scope,
 )
 from personal_learning_app.knowledge_models import KnowledgeImport, KnowledgeScope
+from personal_learning_app.learning_models import LearningControl
 
 logger = logging.getLogger(__name__)
 IMPORTS_PATH = "/imports"
@@ -228,8 +229,9 @@ def get_claim_eligibility(
 
 
 def _import_payload(
-    imported: KnowledgeImport, scope: KnowledgeScope, head: KnowledgeImport | None
+    session: Session, imported: KnowledgeImport, scope: KnowledgeScope, head: KnowledgeImport | None
 ) -> dict:
+    control = session.get(LearningControl, 1, populate_existing=True)
     return {
         "import_id": str(imported.id),
         "outcome": "APPLIED",
@@ -248,7 +250,12 @@ def _import_payload(
         "sync_state": scope.sync_state,
         "requires_new_revision": scope.requires_new_revision,
         "changes": imported.changes,
-        "follow_up_status": "NOT_REQUIRED",
+        "follow_up_status": (
+            "LEARNING_REPLAY_PENDING"
+            if control.projection_rebuild_required
+            or control.source_version != control.published_source_version
+            else "NOT_REQUIRED"
+        ),
     }
 
 
@@ -294,7 +301,7 @@ def create_import(
             imported = session.get(KnowledgeImport, result.import_id)
             scope = session.get(KnowledgeScope, ticket.scope.scope_key)
             head = session.get(KnowledgeImport, result.head_import_id)
-            payload = _import_payload(imported, scope, head)
+            payload = _import_payload(session, imported, scope, head)
             payload.update(outcome=result.outcome, changes=result.changes)
             _import_auth(request, session, data.manifest_id)
             if ticket.expires_at <= session.scalar(select(func.clock_timestamp())):
@@ -337,5 +344,5 @@ def get_import(import_id: str, request: Request, database: ReadyDatabase) -> dic
             if scope.current_import_id
             else None
         )
-        payload = _import_payload(imported, scope, head)
+        payload = _import_payload(session, imported, scope, head)
     return payload

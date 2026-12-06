@@ -4,7 +4,7 @@
 
 전체 흐름은 **관리자가 scope 등록 → Vault 측 지식 export 완성 → 앱 소유 연동 또는 관리자가 manifest ID로 요청 → 앱이 등록 폴더를 읽고 검증 → 전체 스냅샷 활성화 → 현재 출제 자격 조회**입니다. 파일 읽기·형식 검사는 앱이 수행하고 기술적 사실 검증과 원본 수정은 Vault 측 책임으로 유지합니다.
 
-**작성일: 2026-11-29. 갱신일: 2026-11-30. 상태: 파일·스냅샷 검증, 지식 DB·원자적 반영과 관리자 세션 기반 scope 관리·가져오기·이력 조회 API를 구현했습니다.** 공유 가능한 가상 JSON으로 계약을 검증합니다. 현재 지식의 출제 게이트·관리자 자격 조회와 import 전용 토큰의 발급·폐기·scope 인증을 제공합니다. 복원 준비 명령으로 토큰 전체 폐기·scope 차단·진행 중 점유 초기화를 수행합니다. 실제 Vault 호환성과 운영 배포는 별도 검증 대상입니다.
+**작성일: 2026-11-29. 갱신일: 2026-12-06. 상태: 파일·스냅샷 검증, 지식 DB·원자적 반영과 관리자 세션 기반 scope 관리·가져오기·이력 조회 API를 구현했습니다.** 공유 가능한 가상 JSON으로 계약을 검증합니다. 현재 지식의 출제 게이트·관리자 자격 조회와 import 전용 토큰의 발급·폐기·scope 인증을 제공합니다. 복원 준비 명령으로 토큰 전체 폐기·scope 차단·진행 중 점유 초기화를 수행합니다. 4단계에서 새 head와 의존 문항 무효화·학습 효과 제외/replay 등록을 원자적으로 연결했습니다. 실제 Vault 호환성과 운영 배포는 별도 검증 대상입니다.
 
 ## 1. 결정과 적용 범위
 
@@ -223,7 +223,7 @@ X-CSRF-Token: <관리자 세션의 CSRF 토큰>
 {"manifest_id":"knowledge-r42"}
 ```
 
-새 반영은 commit 뒤 `201`·`APPLIED`, 중복은 `200`·`NOOP`입니다. 응답에는 `import_id` UUID, manifest ID/hash, Vault/scope ID, 반영한 export revision, commit 시점의 scope head, 추가/변경/비활성 수와 `follow_up_status`를 포함합니다. 전체 파일이나 토큰은 돌려주지 않습니다. 후속 학습 작업이 없는 3단계의 `follow_up_status`는 `NOT_REQUIRED`입니다. 4단계 이후 작업이 생기면 지식 반영과 후속 처리 완료를 구분합니다.
+새 반영은 commit 뒤 `201`·`APPLIED`, 중복은 `200`·`NOOP`입니다. 응답에는 `import_id` UUID, manifest ID/hash, Vault/scope ID, 반영한 export revision, commit 시점의 scope head, 추가/변경/비활성 수와 `follow_up_status`를 포함합니다. 전체 파일이나 토큰은 돌려주지 않습니다. 현재 `follow_up_status`는 단일 사용자 전역 학습 source/published version과 rebuild 필요를 기준으로, 계산 대기 중이면 `LEARNING_REPLAY_PENDING`, 대기가 없으면 `NOT_REQUIRED`입니다. 지식 반영 완료와 학습 계산 완료는 다릅니다. 이 값은 해당 import만의 고정 완료 이력이 아니라 조회 시점의 학습 상태이며, 이력 GET도 작업을 생성하지 않습니다.
 
 응답 필드는 `import_id`, `outcome`, `scope_key`, `vault_id`, `scope_id`, `manifest_id`, `manifest_sha256`, `size_bytes`, `export_revision`, `schema_version`, `adapter_version`, UTC `generated_at`·`applied_at`, `head`, `sync_state`, `requires_new_revision`, `changes`, `follow_up_status`입니다. `head`는 scope 조회와 같은 요약 객체입니다. `changes`는 `concepts`·`claims`별 `added`·`changed`·`deactivated` 수이며, POST의 `NOOP`에서는 `{}`입니다. `NOOP`여도 신규 실패가 남은 scope의 동기화 차단은 유지될 수 있으므로 `sync_state`와 현재 head를 함께 확인합니다.
 
@@ -299,7 +299,7 @@ DB 오류로 실패 상태를 마무리하지 못해도 먼저 기록한 `SYNCIN
 
 ID/hash로 이미 성공한 import임이 확인되면 현재 Claim의 검증 revision과 비교해 다시 적용하지 않고 `NOOP`로 반환합니다. 과거 스냅샷의 검증 판정·차단 목록·소유권을 현재 행에 다시 반영하지 않습니다.
 
-4단계 이후 문항·응답이 생기면 같은 트랜잭션에 해당 Claim 의존 문항의 차단과 필요한 후속 영속 작업 등록을 추가합니다. 오래 걸리는 재계산은 별도 작업으로 수행하되 차단보다 나중에 활성화하지 않습니다. 현재 없는 문항/작업 테이블이나 빈 callback·가짜 작업 완료 상태를 3단계에서 미리 만들지 않습니다. 일시적 `BLOCKED`만으로 과거 답변을 무효 처리하거나 학습 점수를 재계산하지 않습니다.
+4단계에서 기존 문항·응답과 연결했습니다. 새 head 활성화와 의존 문항 최초 무효화·응답 EXCLUDED·source version 증가·replay 등록은 같은 import 트랜잭션입니다. 관련 전날 공개 세션의 자정 미제출을 문항 무효화 전에 먼저 확정합니다. 원본 답변/점수는 보존하고 오래 걸리는 재계산은 기존 영속 실행기가 별도로 처리합니다. 중간 실패·lease 만료·최종 인증 실패는 head와 효력 변경을 함께 rollback합니다. NOOP·검증 회복으로 중복 제외하거나 무효 문항을 부활시키지 않습니다. 일시적 `BLOCKED`·비활성화·단순 근거 만료는 과거 학습 효과를 철회하지 않습니다. [현재 지식과 문항 효력](quiz-and-learning.md#321-import-의존-문항-무효화와-현재-사용-게이트의-구현-계약)을 따릅니다.
 
 | 입력 상황 | 지식 반영 결과 |
 |---|---|

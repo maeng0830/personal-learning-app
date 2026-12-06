@@ -492,7 +492,9 @@ def test_cli_requires_ready_schema_before_creating_file(database_engine, tmp_pat
     assert not path.exists()
 
 
-def test_migration_preserves_existing_knowledge_and_auth(database_engine, migration_command):
+def test_migration_preserves_existing_knowledge_and_auth(
+    database_engine, migration_command, monkeypatch
+):
     subprocess.run(
         migration_command[:-1] + ["0004_knowledge_storage"], check=True, capture_output=True
     )
@@ -506,8 +508,13 @@ def test_migration_preserves_existing_knowledge_and_auth(database_engine, migrat
         manifest_id=ticket.manifest_id,
         now=ticket.started_at,
     )
-    with Session(database_engine) as session, session.begin():
-        result = finish_import(session, ticket, validated)
+    # 이전 스키마 fixture에는 아직 없는 문항/학습 효과 연동을 실행하지 않습니다.
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "personal_learning_app.quiz_invalidation.invalidate_import_items", lambda *a, **k: None
+        )
+        with Session(database_engine) as session, session.begin():
+            result = finish_import(session, ticket, validated)
     subprocess.run(migration_command, check=True, capture_output=True)
     subprocess.run(migration_command, check=True, capture_output=True)
     assert str(scope_state(database_engine)[2]) == str(result.import_id)

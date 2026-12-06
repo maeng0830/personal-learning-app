@@ -463,7 +463,7 @@ def test_private_history_is_not_exposure_but_invalidated_public_history_still_is
 
 
 @pytest.mark.parametrize("change", ["disabled", "syncing", "withdrawn", "reverified"])
-def test_all_current_claims_are_checked_without_inventing_permanent_invalidation(finishing, change):
+def test_current_claims_hold_publication_and_import_invalidates_permanent_facts(finishing, change):
     p = finishing
     invoke(p, client(p))
     if change in {"disabled", "syncing"}:
@@ -485,7 +485,18 @@ def test_all_current_claims_are_checked_without_inventing_permanent_invalidation
         assert finish(p).generation_status == "READY"
         assert database_state(p.engine)["quiz_item_claims"] == before["quiz_item_claims"]
     else:
-        with pytest.raises(QuizStorageError, match="GENERATION_KNOWLEDGE_PENDING"):
+        assert all(
+            (item["invalidated_at"] is not None) == (change == "withdrawn")
+            for item in before["quiz_items"]
+        )
+        with pytest.raises(
+            QuizStorageError,
+            match=(
+                "GENERATION_DRAFT_PENDING"
+                if change == "withdrawn"
+                else "GENERATION_KNOWLEDGE_PENDING"
+            ),
+        ):
             finish(p)
         assert database_state(p.engine) == before
 
