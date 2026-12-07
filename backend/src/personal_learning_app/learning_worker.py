@@ -28,6 +28,7 @@ from personal_learning_app.learning_replay_storage import (
 )
 from personal_learning_app.quiz_generation_execution import claim_generation, release_generation
 from personal_learning_app.quiz_generation_finalization import (
+    close_generation_for_knowledge,
     expire_generation,
     finalize_generation,
 )
@@ -156,6 +157,8 @@ def _claim_generation(engine, calls_allowed):
 def _generation_step(engine, claim, *, after_call=False):
     with Session(engine) as session, session.begin():
         _, daily, _, _ = _context(session, claim)
+        if close_generation_for_knowledge(session, claim.job_id) is not None:
+            return None
         ensure_generation_slots(session, claim.job_id)
         result = inspect_generation_continuation(session, claim)
         now = _now(session)

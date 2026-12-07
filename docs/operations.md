@@ -2,7 +2,7 @@
 
 이 문서는 WSL에서 `personal-learning-app`의 실행 기반을 설치하고, DB 스키마를 적용한 뒤 로컬 브라우저로 연결하는 절차를 설명합니다. 시작 순서는 **비밀 설정 생성 → 이미지 빌드 → DB 준비 대기 → migration → 앱 실행**입니다. 설정·보호 경계는 [실행·인증 설계](design/runtime-and-auth.md), 기능별 진행 상태는 [구현 계획](implementation-plan.md)을 따릅니다.
 
-현재 코드는 React 로그인 화면, 인증·health·scope 관리·지식 가져오기/이력·출제 자격 조회 API, 전용 PostgreSQL과 migration, 로컬 관리자 초기 설정·재설정을 제공합니다. import 전용 토큰의 로컬 발급·목록·폐기와 Bearer 인증도 제공합니다. 로컬 복원 준비와 학습 단위·Recipe·날짜별 세션/생성 작업, 슬롯·비공개 문항·전체 근거와 답변 원본·확신도·접수 순번과 주관식 채점 작업의 내부 등록/조회·복원 보류와 불변 채점 결과·학습 이벤트·replay 작업 등록/조회와 재계산 필요 표시·복원 보류도 제공합니다. 학습 계산 결과의 내부 저장/조회 기반을 추가했으며 replay 점유·lease 갱신/반납·일관된 입력 읽기도 내부 함수로 제공합니다. 실제 계산 실행·최종 게시와 퀴즈 API·작업 실행기·UI는 후속 작업입니다. migration은 인증·지식·학습 스키마와 기술용 전역 복구 행 하나를 생성하며 관리자·시도 제한 행·예제 지식·학습 이력·LLM 설정은 자동으로 넣지 않습니다. 기존 운영 앱에 반영하려면 아래 업데이트 절차로 이미지를 갱신해야 합니다.
+현재 코드는 React 로그인 화면, 인증·health·scope 관리·지식 가져오기/이력·출제 자격 조회 API, 전용 PostgreSQL과 migration, 로컬 관리자 초기 설정·재설정을 제공합니다. import 전용 토큰의 로컬 발급·목록·폐기와 Bearer 인증도 제공합니다. 로컬 복원 준비와 학습 단위·Recipe·날짜별 세션/생성 작업, 슬롯·비공개 문항·전체 근거와 답변 원본·확신도·접수 순번과 주관식 채점 작업의 내부 등록/조회·복원 보류와 불변 채점 결과·학습 이벤트·replay 작업 등록/조회와 재계산 필요 표시·복원 보류도 제공합니다. 학습 계산 결과의 내부 저장/조회 기반을 추가했으며 replay 점유·lease 갱신/반납·일관된 입력 읽기도 내부 함수로 제공합니다. replay 계산/최종 게시와 생성·replay 실행기, import 무효화·학습 제외를 연결했습니다. 후보/Recipe 선정과 Today 조회/생성·공개 문항 조회 API도 제공합니다. 제출/결과 API·주관식 채점 실행·퀴즈 UI는 후속 작업이며 실제 provider/비용 구현 전까지 운영 신규 생성은 NOT_CONFIGURED입니다. migration은 인증·지식·학습 스키마와 기술용 전역 복구 행 하나를 생성하며 관리자·시도 제한 행·예제 지식·학습 이력·LLM 설정은 자동으로 넣지 않습니다. 기존 운영 앱에 반영하려면 아래 업데이트 절차로 이미지를 갱신해야 합니다.
 
 ## 1. 실행 조건
 
@@ -757,4 +757,48 @@ bash scripts/check-tests.sh \
 
 리뷰 반영 후 최종 `bash scripts/check-runtime.sh`는 종료 코드 0, 총 444.730초입니다. 단위 641개·PostgreSQL 통합 1,134개(무효화 통합 39개 포함)가 실패·오류·skip 없이 통과했습니다. 정적/형식·프론트엔드 타입/린트/빌드·호스트 Python 3.10 호환·HTTP/DB 재연결·컨테이너 재생성·실제 백업/격리 복원·TTY 복원 준비/비밀번호 재설정·재동기화·잘린 복원 rollback까지 성공했고 테스트 프로젝트·볼륨을 정리했습니다. 통합 pytest는 334.19초, 통합 명령 단계는 340.014초입니다. 기준 revision `d997b13` 위의 최종 실행 코드로 검증했으며 이후에는 문서 설명·결과만 갱신했습니다. 결과 파일은 `.local/test-results/pla-test-runtime-9f2388f3ac974a02b086b18ae4369760/summary.json`입니다.
 
-실제 Vault·유료 LLM·운영 앱/DB·WSL/Windows 재시작과 원격 CI는 이번 작업에서 실행하지 않았습니다. 공개 Today·문항/제출/결과 API와 화면, 미생성 고정 슬롯의 EMPTY 마감·명시적 복원 재개는 후속 단계입니다.
+실제 Vault·유료 LLM·운영 앱/DB·WSL/Windows 재시작과 원격 CI는 이번 작업에서 실행하지 않았습니다. 이 검증 시점에는 공개 Today·문항/제출/결과 API와 화면, 미생성 고정 슬롯의 EMPTY 마감·명시적 복원 재개가 후속 단계였습니다. 이후 Today/문항 조회와 EMPTY 마감 연결은 아래 기록을 따릅니다.
+
+### 후보 선정과 Today·공개 문항 API 검증
+
+2026-12-06 [Issue #84](https://github.com/maeng0830/personal-learning-app/issues/84)에서 후보/Recipe 선정과 관리자 세션 전용 `GET /api/v1/quiz/today`, 빈 JSON의 `POST /api/v1/quiz/today/generate`, `GET /api/v1/quiz/sessions/{id}`를 연결했습니다. GET은 세션/job/학습 identity·날짜 종료·호출/비용을 만들지 않고 일관된 읽기 snapshot으로 상태만 반환합니다. POST는 같은 날짜 세션/job을 재사용하며 현재 날짜·근거·projection·실행 허가와 최종 인증을 검사합니다. 세부 선정 규칙·조회 DTO·재개·종료는 [구현 계약](design/quiz-and-learning.md#322-후보recipe-선정과-today공개-문항-api의-구현-계약)을 따릅니다.
+
+운영 설정에서는 실제 provider·비용 예약이 연결되기 전까지 NOT_CONFIGURED입니다. 개발/테스트에서 `create_app`에 명시적으로 주입한 대역과 실행 허가만 검증에 사용하며 운영 환경변수·자동 seed·새 migration을 추가하지 않았습니다. 실제 오늘 화면의 자동 POST와 제출/결과 API·주관식 채점 실행은 아직 제공하지 않습니다. 새 경로에서 기존 정답/해설·rubric·Claim 원문·내부 입력을 반환하지 않고 미공개/무효/일시 차단 질문도 숨깁니다.
+
+고정 근거 중 일부가 영구 무효화되면 기존 작업의 남은 생성을 중단하고 이미 완성된 안전 문항만 PARTIAL로 공개합니다. 없으면 EMPTY/NO_VALID_ITEMS로 당일 종료합니다. 기존 계획·요청·품질/통신 횟수는 보존하고 새 배치·추가 호출·당일 대체 출제를 만들지 않습니다. 일시 scope 차단·단순 근거 만료 또는 승인 없는 복원 작업은 이 방식으로 자동 종료하지 않습니다.
+
+초기 집중 검증에서 기존 미구현 경로의 404 기대값을 새 API의 DB 미준비 503으로 갱신했습니다. 복구 상태의 CHECK를 충족하지 않은 테스트 데이터와, 미완성 슬롯을 공개 이력처럼 취급한 노출 fixture를 바로잡았습니다. 코드/테스트 형식 검사 실패도 수정한 뒤 재실행했으며 실패한 실행을 성공으로 집계하지 않습니다. 보완 후 관련 통합 189개와 단위 641개를 통과했고, 주요 연결 상태의 아래 집중 검증은 단위 641개·신규 통합 52개가 실패·오류·skip 없이 통과했습니다. API 등록→기존 실행기 처리→3 MCQ/1 SUBJECTIVE 공개, 동시/반복 POST·job 없음 복구, 24시간 경계/모든 핵심 Claim/Recipe 보정, 권한/CSRF·최종 날짜/근거/인증 rollback, 질문의 명시적 공개 필드·자정 무변경 조회, 부분/EMPTY 종료·늦은 실행 거부·원장 보존과 복원 승인 경계를 확인했습니다.
+
+```bash
+bash scripts/check-tests.sh \
+  tests/integration/test_quiz_today_api.py \
+  tests/integration/test_quiz_selection.py \
+  tests/integration/test_quiz_question_api.py \
+  tests/integration/test_quiz_generation_knowledge_close.py
+```
+
+집중 실행 결과는 `.local/test-results/pla-test-focused-55ca80c1195c4b34a6070bdb2f96ff35/summary.json`입니다. 전체 기반 검증과 구분합니다. 실제 Vault·유료 LLM·운영 앱/DB·Windows/WSL 재시작·원격 CI는 이번 작업에서 실행하지 않았습니다. 문항 생성/풀이 UI·제출/결과·주관식 채점 실행과 로컬 복원 승인 CLI는 후속 단계입니다.
+
+
+첫 전체 실행은 단위 641개와 통합 1,185개를 통과했으나 실행기 수명주기 테스트 1개의 이전 404 기대값에서 실패했습니다. 새 Today API의 미인증 401/AUTH_REQUIRED를 확인하도록 보완했습니다. 추가로 선정 계획의 크기/모델 검증 실패를 새 행 없이 준비 불가로 처리하는 경계를 검사했습니다. 두 대상의 집중 재검증은 단위 641개·통합 2개를 통과했습니다(`.local/test-results/pla-test-focused-a0c62b605bb0401cabfeefbab1056018/summary.json`). 이전 전체 실행을 전체 성공으로 집계하지 않으며 이후 전체 결과는 별도로 기록합니다.
+
+
+최종 `bash scripts/check-runtime.sh`는 종료 코드 0, 총 487.634초입니다. 단위 641개·PostgreSQL 통합 1,187개(신규 API/선정/공개 보호/근거 철회 종료 통합 53개 포함)가 실패·오류·skip 없이 통과했습니다. 프론트엔드 타입/린트/빌드·Python Ruff/형식·호스트 Python 3.10 호환·HTTP 기동·읽기 전용 export·DB 중단/재연결·컨테이너 재생성·실제 custom dump/격리 복원·TTY 복원 준비/비밀번호 재설정·재동기화·잘린 복원의 전체 rollback도 확인했습니다. 통합 pytest는 371.38초, 통합 명령 단계는 377.260초이며 DB 재연결은 49.735초, 백업/복원은 39.945초입니다. `b8e0b70` 위의 최종 실행 코드로 검증한 뒤 문서 설명·검증 기록만 갱신했습니다. 결과는 `.local/test-results/pla-test-runtime-ff22ab0670fa4aea96e1d27d349848d5/summary.json`이며 실행한 격리 프로젝트·볼륨은 정리했습니다. 실제 Vault·유료 LLM·운영 앱/DB·Windows/WSL 재시작과 원격 CI는 이 결과에 포함하지 않습니다.
+
+
+#### Today API 리뷰 보완 검증
+
+2026-12-07 리뷰에서 부분 공개의 비공개 초안과 복원 작업 마감의 경계를 보완했습니다. 자정 미제출 조회는 실제 공개된 VALIDATED 슬롯만 필수 문항으로 취급하며, EXCLUDED로 보존한 비공개 초안은 무효화 시각이 없어도 제외합니다. 다른 문항의 영구 철회와 학습 목표의 일시 사용 불가가 겹쳐 부분 공개된 뒤 공개 문항을 모두 제출한 경우, 다음 날 조회·종료 저장이 잘못 ABANDONED로 바뀌지 않는지 확인했습니다.
+
+원장의 COMPLETE는 초안 완성과 시도 소진을 함께 나타내므로 추가 호출 없는 보류 작업을 일괄 소진으로 거부하지 않습니다. GET은 RESUME만 안내하고 POST에서 기존 job을 READY/PARTIAL/FAILED로 마감합니다. 현재 epoch의 승인·전역 보류 해제·게시 projection·현재 근거·당일 날짜와 최종 인증은 유지하며 client/비용 허가나 45초 호출 여유 없이도 기존 결과를 마감할 수 있습니다. 새 실행 점유·요청·시도·예약은 없고 snapshot·카운터·next_run_at은 보존합니다. 정상 실행 마감과 같은 저장 함수를 재사용하고, 실제 추가 호출이 남은 작업은 기존 호출 허가/재시도 조건을 계속 적용합니다.
+
+첫 집중 검증은 단위 641개·관련 통합 113개를 통과했습니다(`.local/test-results/pla-test-focused-0815b4c6c20643e2b8c255919d8521b2/summary.json`). 최종 경계 사례를 추가한 뒤 아래 검증은 단위 641개·보류 마감 통합 10개를 통과했습니다. 전체/부분/실패 × 복원/예산 차단의 같은 ID 마감, 승인 거부, 최종 인증·근거·날짜 실패의 전체 rollback과 원장/시각 보존을 확인했습니다. 두 집중 실행은 일부 사례가 겹치며 고유 테스트 수로 합산하지 않습니다.
+
+```bash
+bash scripts/check-tests.sh tests/integration/test_quiz_blocked_completion.py
+```
+
+두 번째 결과는 `.local/test-results/pla-test-focused-c0cb92c9c6d0460a8203a20d358b2ca0/summary.json`입니다. 전체 기반 검증 결과는 아래에 별도로 기록합니다.
+
+
+리뷰 보완 후 최종 `bash scripts/check-runtime.sh`는 종료 코드 0, 총 449.035초입니다. 단위 641개·PostgreSQL 통합 1,198개(이번 기능 신규 64개, 그중 리뷰 회귀 11개)가 실패·오류·skip 없이 통과했습니다. 통합 pytest는 340.42초, 통합 명령 단계는 345.963초입니다. 정적/형식·프론트엔드 타입/린트/빌드·호스트 Python 3.10 호환·HTTP 기동·DB 중단/재연결·컨테이너 재생성·실제 custom dump/격리 복원·TTY 복원 준비/비밀번호 재설정·재동기화·잘린 복원의 전체 rollback을 확인했고 테스트 프로젝트·볼륨을 정리했습니다. 최종 실행 코드를 검증한 뒤에는 문서 설명·검증 기록만 갱신했습니다. 결과 파일은 `.local/test-results/pla-test-runtime-ce99d6192e4141e7ad8a5d1a00f5bfbe/summary.json`이며 기준 revision `b8e0b70` 위의 미커밋 변경 상태입니다. 실제 Vault·유료 LLM·운영 앱/DB·Windows/WSL 재시작·원격 CI는 이 검증에 포함하지 않습니다.

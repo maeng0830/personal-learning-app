@@ -1,13 +1,17 @@
 """비공개 생성 결과를 검사하고 세션과 작업을 한 트랜잭션으로 마감합니다."""
 
+import json
 from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID
 
+from pydantic import ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from personal_learning_app.db import require_transaction
+from personal_learning_app.knowledge_eligibility import lock_knowledge_state
+from personal_learning_app.learning_llm import validate_slot_item
 from personal_learning_app.learning_models import (
     DailySession,
     GenerationRequestSlot,
@@ -15,6 +19,7 @@ from personal_learning_app.learning_models import (
     QuizItem,
     QuizSlot,
 )
+from personal_learning_app.quiz import GenerationPlan, session_window
 from personal_learning_app.quiz_generation_execution import GenerationExecutionClaim
 from personal_learning_app.quiz_generation_quality import (
     question_fingerprint,
@@ -34,6 +39,7 @@ from personal_learning_app.quiz_item_storage import (
     get_quiz_item,
     store_generated_item,
 )
+from personal_learning_app.quiz_knowledge import claim_knowledge_use, item_knowledge_use
 from personal_learning_app.quiz_storage import QuizStorageError, _now
 
 
@@ -46,10 +52,11 @@ class GenerationFinalization:
     closed_reason: str | None
 
 
-def _check_drafts(session, claim, plan):
+def _check_drafts(session, claim, plan, *, job_id=None):
+    job_id = claim.job_id if claim is not None else job_id
     slots = session.scalars(
         select(QuizSlot)
-        .where(QuizSlot.generation_job_id == claim.job_id, QuizSlot.status == "VALIDATED")
+        .where(QuizSlot.generation_job_id == job_id, QuizSlot.status == "VALIDATED")
         .order_by(QuizSlot.slot_no)
     ).all()
     items, results = [], {}
@@ -68,10 +75,11 @@ def _check_drafts(session, claim, plan):
         if link is None:
             raise QuizStorageError("GENERATION_DRAFT_PENDING")
         if link.request_id not in results:
-            request = _load_request(session, claim.job_id, plan, link.request_id)
+            request = _load_request(session, job_id, plan, link.request_id)
             last = _last_attempt(session, link.request_id)
             if (
                 last is not None
+                and claim is not None
                 and last.status == "STARTED"
                 and last.execution_token == claim.execution_token
             ):
@@ -83,16 +91,29 @@ def _check_drafts(session, claim, plan):
             }
         if results[link.request_id].get(slot.slot_no) != item.data:
             raise QuizStorageError("GENERATION_DRAFT_PENDING")
-        # 기존 저장 함수의 멱등 분기로 형식·난도·고정 파라미터를 재검사합니다.
-        store_generated_item(
-            session,
-            claim.job_id,
-            slot.slot_no,
-            item.data,
-            execution_token=claim.execution_token,
-            recovery_epoch=claim.recovery_epoch,
-        )
         selected = next(s for s in plan.slots if s.slot_no == slot.slot_no)
+        if claim is not None:
+            # 정상 완료는 기존 저장 함수의 멱등 분기로 점유와 입력을 재검사합니다.
+            store_generated_item(
+                session,
+                job_id,
+                slot.slot_no,
+                item.data,
+                execution_token=claim.execution_token,
+                recovery_epoch=claim.recovery_epoch,
+            )
+        else:
+            # 지식 철회에 따른 종료는 실행 점유를 가장하지 않고 완성된 초안만 검사합니다.
+            try:
+                validate_slot_item(selected, item.data)
+            except ValidationError, ValueError:
+                raise QuizStorageError("INVALID_ITEM") from None
+            if (
+                slot.input_snapshot != selected.model_dump(mode="json")
+                or item.parameters_snapshot != plan.parameters.model_dump(mode="json")
+                or item.estimated_b != selected.item_estimated_b
+            ):
+                raise QuizStorageError("ITEM_SNAPSHOT_INVALID")
         expected = {
             (c.vault_id, c.claim.claim_id): (
                 c.import_id,
@@ -121,13 +142,167 @@ def _check_drafts(session, claim, plan):
         update={"slots": tuple(s for s in plan.slots if s.slot_no in numbers)}
     )
     _check_current_knowledge(session, publication_plan)
-    seen = recent_question_fingerprints(session, claim.job_id, _now(session))
+    seen = recent_question_fingerprints(session, job_id, _now(session))
     for item in items:
         fingerprint = question_fingerprint(item.data)
         if fingerprint in seen:
             raise QuizStorageError("GENERATION_QUALITY_PENDING")
         seen.add(fingerprint)
     return tuple(item.id for item in items), publication_plan
+
+
+def generation_knowledge_uses(session, plan):
+    return tuple(
+        claim_knowledge_use(session, fixed, slot.unit)
+        for slot in plan.slots
+        for fixed in slot.claims
+    )
+
+
+def close_generation_for_knowledge(session: Session, job_id: UUID) -> GenerationFinalization | None:
+    """영구 근거 철회 시 완성된 안전 문항만 공개하고 같은 날 생성을 종료합니다."""
+    require_transaction(session)
+    with session.no_autoflush:
+        lock_knowledge_state(session)
+        control, daily, job = _lock_generation_context(session, job_id)
+        if (
+            daily.published_at is not None
+            or daily.status != "PLANNED"
+            or job.status
+            not in {"QUEUED", "RUNNING", "RETRY_WAIT", "BLOCKED_BY_BUDGET", "BLOCKED_BY_RECOVERY"}
+            or (job.status == "BLOCKED_BY_RECOVERY" and job.recovery_approved_at is None)
+        ):
+            return None
+        if job.recovery_epoch != control.recovery_epoch:
+            raise QuizStorageError("EXECUTION_REPLACED")
+        _check_date(session, daily)
+        try:
+            plan = GenerationPlan.model_validate_json(json.dumps(job.input_snapshot))
+        except ValidationError, ValueError:
+            raise QuizStorageError("GENERATION_PLAN_INVALID") from None
+        if (
+            len(plan.slots) != daily.planned_count
+            or session_window(plan.selected_at)[0] != daily.session_date
+        ):
+            raise QuizStorageError("GENERATION_PLAN_INVALID")
+        if not any(use.permanent_reason for use in generation_knowledge_uses(session, plan)):
+            return None
+        for slot in session.scalars(select(QuizSlot).where(QuizSlot.generation_job_id == job.id)):
+            item_id = session.scalar(select(QuizItem.id).where(QuizItem.slot_id == slot.id))
+            safe = (
+                slot.status == "VALIDATED"
+                and item_id is not None
+                and item_knowledge_use(session, item_id).available
+            )
+            if not safe:
+                session.execute(
+                    update(QuizSlot).where(QuizSlot.id == slot.id).values(status="EXCLUDED")
+                )
+        item_ids, publication_plan = _check_drafts(session, None, plan, job_id=job.id)
+        now = _now(session)
+        generation = "PARTIAL" if item_ids else "EMPTY"
+        session.execute(
+            update(DailySession)
+            .where(DailySession.id == daily.id)
+            .values(
+                status="READY" if item_ids else "NO_VALID_ITEMS",
+                generation_status=generation,
+                published_at=now if item_ids else None,
+                closed_at=None if item_ids else now,
+                closed_reason=None if item_ids else "KNOWLEDGE_CHANGED",
+            )
+        )
+        session.execute(
+            update(QuizGenerationJob)
+            .where(QuizGenerationJob.id == job.id)
+            .values(
+                status="SUCCEEDED" if item_ids else "CANCELLED",
+                execution_token=None,
+                lease_expires_at=None,
+                recovery_previous_status=None,
+            )
+        )
+        if publication_plan is not None:
+            _check_current_knowledge(session, publication_plan)
+        _check_date(session, daily)
+        return GenerationFinalization(job.id, daily.id, generation, item_ids, "KNOWLEDGE_CHANGED")
+
+
+def _store_completion(session, daily, job, item_ids, now, *, empty_reason):
+    status = (
+        ("READY" if len(item_ids) == daily.planned_count else "PARTIAL") if item_ids else "FAILED"
+    )
+    reason = None if item_ids else empty_reason
+    session.execute(
+        update(QuizSlot)
+        .where(QuizSlot.generation_job_id == job.id, QuizSlot.status.in_(("PENDING", "GENERATING")))
+        .values(status="EXCLUDED")
+    )
+    session.execute(
+        update(DailySession)
+        .where(DailySession.id == daily.id)
+        .values(
+            status="READY" if item_ids else "FAILED",
+            generation_status=status,
+            published_at=now if item_ids else None,
+            closed_at=None if item_ids else now,
+            closed_reason=reason,
+        )
+    )
+    session.execute(
+        update(QuizGenerationJob)
+        .where(QuizGenerationJob.id == job.id)
+        .values(
+            status="SUCCEEDED" if item_ids else "FAILED",
+            execution_token=None,
+            lease_expires_at=None,
+            recovery_previous_status=None,
+        )
+    )
+    return GenerationFinalization(job.id, daily.id, status, item_ids, reason)
+
+
+def finalize_blocked_generation(session: Session, job_id: UUID) -> GenerationFinalization | None:
+    """남은 호출이 없는 승인된 보류 작업만 같은 원장으로 마감합니다."""
+    require_transaction(session)
+    with session.no_autoflush:
+        lock_knowledge_state(session)
+        control, daily, job = _lock_generation_context(session, job_id)
+        if (
+            job.status not in {"BLOCKED_BY_BUDGET", "BLOCKED_BY_RECOVERY"}
+            or (job.status == "BLOCKED_BY_RECOVERY" and job.recovery_approved_at is None)
+            or daily.status != "PLANNED"
+            or daily.published_at is not None
+        ):
+            return None
+        if job.recovery_epoch != control.recovery_epoch:
+            raise QuizStorageError("EXECUTION_REPLACED")
+        _check_date(session, daily)
+        try:
+            plan = GenerationPlan.model_validate_json(json.dumps(job.input_snapshot))
+        except ValidationError, ValueError:
+            raise QuizStorageError("GENERATION_PLAN_INVALID") from None
+        if (
+            len(plan.slots) != daily.planned_count
+            or session_window(plan.selected_at)[0] != daily.session_date
+        ):
+            raise QuizStorageError("GENERATION_PLAN_INVALID")
+        if not session.scalar(
+            select(QuizSlot.id).where(QuizSlot.generation_job_id == job.id).limit(1)
+        ):
+            return None
+        if any(not use.available for use in generation_knowledge_uses(session, plan)):
+            return None
+        if _inspect(session, None, job, plan).action != "COMPLETE":
+            return None
+        item_ids, publication_plan = _check_drafts(session, None, plan, job_id=job.id)
+        result = _store_completion(
+            session, daily, job, item_ids, _now(session), empty_reason="GENERATION_EXHAUSTED"
+        )
+        if publication_plan is not None:
+            _check_current_knowledge(session, publication_plan)
+        _check_date(session, daily)
+        return result
 
 
 def finalize_generation(
@@ -146,40 +321,15 @@ def finalize_generation(
             raise QuizStorageError("GENERATION_NOT_COMPLETE")
         item_ids, publication_plan = _check_drafts(session, claim, plan)
         now, lease = _now(session), job.lease_expires_at
-        if item_ids:
-            status = "READY" if len(item_ids) == daily.planned_count else "PARTIAL"
-            progress, reason = "READY", None
-        else:
-            status, progress = "FAILED", "FAILED"
-            reason = (
-                "GENERATION_EXHAUSTED" if result.action == "COMPLETE" else "GENERATION_DEADLINE"
-            )
-        session.execute(
-            update(QuizSlot)
-            .where(
-                QuizSlot.generation_job_id == job.id, QuizSlot.status.in_(("PENDING", "GENERATING"))
-            )
-            .values(status="EXCLUDED")
-        )
-        session.execute(
-            update(DailySession)
-            .where(DailySession.id == daily.id)
-            .values(
-                status=progress,
-                generation_status=status,
-                published_at=now if item_ids else None,
-                closed_at=None if item_ids else now,
-                closed_reason=reason,
-            )
-        )
-        session.execute(
-            update(QuizGenerationJob)
-            .where(QuizGenerationJob.id == job.id)
-            .values(
-                status="SUCCEEDED" if item_ids else "FAILED",
-                execution_token=None,
-                lease_expires_at=None,
-            )
+        completed = _store_completion(
+            session,
+            daily,
+            job,
+            item_ids,
+            now,
+            empty_reason="GENERATION_EXHAUSTED"
+            if result.action == "COMPLETE"
+            else "GENERATION_DEADLINE",
         )
         # 쓰기 후에도 공개할 전체 근거와 날짜·기존 lease를 다시 검사합니다.
         if item_ids:
@@ -187,7 +337,7 @@ def finalize_generation(
         _check_date(session, daily)
         if _now(session) >= lease:
             raise QuizStorageError("EXECUTION_REPLACED")
-        return GenerationFinalization(job.id, daily.id, status, item_ids, reason)
+        return completed
 
 
 def expire_generation(session: Session, job_id: UUID) -> GenerationFinalization:

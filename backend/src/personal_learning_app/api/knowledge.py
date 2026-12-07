@@ -11,13 +11,15 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from personal_learning_app.api.auth import (
-    COOKIE_NAME,
     ReadyDatabase,
     read_json,
     ready_database,
     require_origin,
 )
-from personal_learning_app.auth import AuthError, require_admin_session, require_csrf
+from personal_learning_app.api.auth import (
+    require_api_admin as _admin,
+)
+from personal_learning_app.auth import AuthError
 from personal_learning_app.import_auth import require_import_token
 from personal_learning_app.knowledge import (
     MANIFEST_ID_PATTERN,
@@ -105,18 +107,6 @@ class EligibilityRequest(ExportModel):
     scope_key: Annotated[str, Field(pattern=r"\A[a-z][a-z0-9_]{0,31}\z")]
     claim_id: Identifier
     objective: Objective
-
-
-def _admin(request: Request, session: Session, *, write: bool = False) -> None:
-    try:
-        row = require_admin_session(session, request.cookies.get(COOKIE_NAME))
-    except AuthError as error:
-        if error.status == 401:
-            raise AuthError(401, "AUTH_REQUIRED", "다시 로그인해 주세요.") from None
-        raise
-    if write:
-        tokens = request.headers.getlist("x-csrf-token")
-        require_csrf(row, tokens[0] if len(tokens) == 1 else None)
 
 
 def _input(model, body):
