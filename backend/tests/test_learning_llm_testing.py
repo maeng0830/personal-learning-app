@@ -192,7 +192,9 @@ def test_explicit_injection_is_idle_during_startup_and_reads(settings, frontend_
     with TestClient(app, base_url="http://localhost") as browser:
         assert browser.get("/health/live").status_code == 200
         assert browser.get("/").status_code == 200
-        assert browser.get("/api/v1/quiz/today").status_code == 404
+        response = browser.get("/api/v1/quiz/today")
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "DATABASE_UNAVAILABLE"
     assert client.calls == ()
 
 

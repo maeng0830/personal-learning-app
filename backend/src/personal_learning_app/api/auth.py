@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
+from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from personal_learning_app.auth import (
@@ -11,6 +12,8 @@ from personal_learning_app.auth import (
     PasswordValidationError,
     login,
     logout,
+    require_admin_session,
+    require_csrf,
     session_status,
     validate_password,
 )
@@ -19,6 +22,18 @@ from personal_learning_app.db import Database
 router = APIRouter(prefix="/api/v1/auth")
 COOKIE_NAME = "pla_session"
 MAX_BODY_BYTES = 4096
+
+
+def require_api_admin(request: Request, session: Session, *, write: bool = False) -> None:
+    try:
+        row = require_admin_session(session, request.cookies.get(COOKIE_NAME))
+    except AuthError as error:
+        if error.status == 401:
+            raise AuthError(401, "AUTH_REQUIRED", "다시 로그인해 주세요.") from None
+        raise
+    if write:
+        tokens = request.headers.getlist("x-csrf-token")
+        require_csrf(row, tokens[0] if len(tokens) == 1 else None)
 
 
 def ready_database(request: Request) -> Database:

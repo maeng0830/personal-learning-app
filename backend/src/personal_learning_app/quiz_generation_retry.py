@@ -100,7 +100,11 @@ def _inspect(session, claim, job, plan):
         if last is None:
             due = job.next_run_at
             candidates[request.request_id] = True, due, numbers
-        elif last.status == "STARTED" and last.execution_token == claim.execution_token:
+        elif (
+            claim is not None
+            and last.status == "STARTED"
+            and last.execution_token == claim.execution_token
+        ):
             active.append((request.request_id, numbers))
         elif last.status == "RESPONDED":
             result = _result(request, last.result)

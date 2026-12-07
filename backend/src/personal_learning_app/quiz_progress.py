@@ -36,6 +36,7 @@ def abandoned_at_deadline(session: Session, daily: DailySession, now: datetime) 
                 .outerjoin(QuizResponse, QuizResponse.item_id == QuizItem.id)
                 .where(
                     QuizGenerationJob.session_id == daily.id,
+                    QuizSlot.status == "VALIDATED",
                     (QuizItem.invalidated_at.is_(None))
                     | (QuizItem.invalidated_at >= daily.deadline_at),
                     (QuizResponse.id.is_(None)) | (QuizResponse.accepted_at >= daily.deadline_at),

@@ -15,6 +15,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from personal_learning_app.api.auth import router as auth_router
 from personal_learning_app.api.health import router as health_router
 from personal_learning_app.api.knowledge import router as knowledge_router
+from personal_learning_app.api.quiz import router as quiz_router
 from personal_learning_app.auth import AuthError
 from personal_learning_app.db import Database
 from personal_learning_app.knowledge_imports import KnowledgeImportError
@@ -22,6 +23,7 @@ from personal_learning_app.learning_llm import LearningLlmClient
 from personal_learning_app.learning_worker import LearningWorker, complete_before_cancel
 from personal_learning_app.logging import configure_logging
 from personal_learning_app.quiz_generation_service import check_scripted_permission
+from personal_learning_app.quiz_storage import QuizStorageError
 from personal_learning_app.settings import BACKEND_DIR, Settings, load_settings
 
 logger = logging.getLogger(__name__)
@@ -86,6 +88,7 @@ def create_app(
     app.state.settings = settings
     app.state.learning_llm = learning_llm
     app.state.learning_worker = worker
+    app.state.scripted_generation_allowed = scripted_generation_allowed
 
     @app.exception_handler(AuthError)
     def auth_error(request: Request, error: AuthError) -> JSONResponse:
@@ -153,6 +156,36 @@ def create_app(
             headers={"Cache-Control": "no-store"},
         )
 
+    @app.exception_handler(QuizStorageError)
+    def quiz_error(request: Request, error: QuizStorageError) -> JSONResponse:
+        conflicts = {
+            "NOT_CONFIGURED",
+            "BUDGET_UNAVAILABLE",
+            "NO_ELIGIBLE_UNITS",
+            "RECOVERY_REQUIRED",
+            "RECOVERY_APPROVAL_REQUIRED",
+            "LEARNING_STATE_PENDING",
+            "GENERATION_EXHAUSTED",
+            "GENERATION_KNOWLEDGE_PENDING",
+            "KNOWLEDGE_CHANGED",
+            "DATE_CHANGED",
+            "SESSION_CLOSED",
+            "SELECTION_EXPIRED",
+            "GENERATION_DEADLINE",
+            "EXECUTION_REPLACED",
+        }
+        if error.code == "SESSION_NOT_FOUND":
+            status, code = 404, error.code
+        elif error.code in conflicts:
+            status, code = 409, error.code
+        else:
+            status, code = 503, "QUIZ_UNAVAILABLE"
+        return JSONResponse(
+            {"error": {"code": code, "message": "퀴즈 준비 상태를 확인해 주세요."}},
+            status_code=status,
+            headers={"Cache-Control": "no-store"},
+        )
+
     @app.exception_handler(Exception)
     def unexpected_error(request: Request, error: Exception) -> JSONResponse:
         logger.error(
@@ -197,6 +230,7 @@ def create_app(
     app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(knowledge_router)
+    app.include_router(quiz_router)
     app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="assets")
 
     @app.get("/", include_in_schema=False)

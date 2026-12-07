@@ -225,7 +225,9 @@ def test_app_lifespan_processes_existing_replay_and_stops_cleanly(replaying, fro
             assert monotonic() < deadline
             sleep(0.02)
         assert browser.get("/health/ready").status_code == 200
-        assert browser.get("/api/v1/quiz/today").status_code == 404
+        response = browser.get("/api/v1/quiz/today")
+        assert response.status_code == 401
+        assert response.json()["error"]["code"] == "AUTH_REQUIRED"
     after = database_state(p.engine)
     assert len(after["learning_replay_jobs"]) == 1
     assert len(after["quiz_generation_jobs"]) == len(before["quiz_generation_jobs"])
