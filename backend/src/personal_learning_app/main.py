@@ -173,9 +173,16 @@ def create_app(
             "SELECTION_EXPIRED",
             "GENERATION_DEADLINE",
             "EXECUTION_REPLACED",
+            "RESULT_NOT_AVAILABLE",
+            "SUBMISSION_CONFLICT",
+            "ALREADY_ANSWERED",
+            "ITEM_INVALIDATED",
+            "ITEM_KNOWLEDGE_PENDING",
         }
-        if error.code == "SESSION_NOT_FOUND":
+        if error.code in {"SESSION_NOT_FOUND", "ITEM_NOT_FOUND", "RESPONSE_NOT_FOUND"}:
             status, code = 404, error.code
+        elif error.code in {"INVALID_ANSWER", "MCQ_REQUIRED", "SUBJECTIVE_REQUIRED"}:
+            status, code = 422, "INVALID_ANSWER"
         elif error.code in conflicts:
             status, code = 409, error.code
         else:
