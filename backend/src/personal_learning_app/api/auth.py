@@ -61,7 +61,7 @@ def _unique_json_object(pairs) -> dict:
     return value
 
 
-async def read_json(request: Request) -> dict:
+async def read_json_bounded(request: Request, max_body_bytes: int) -> dict:
     types = request.headers.getlist("content-type")
     if len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/json":
         raise AuthError(415, "JSON_REQUIRED", "JSON 형식으로 요청해 주세요.")
@@ -75,11 +75,11 @@ async def read_json(request: Request) -> dict:
             raise AuthError(422, "INVALID_INPUT", "입력 형식을 확인해 주세요.") from None
         if size < 0:
             raise AuthError(422, "INVALID_INPUT", "입력 형식을 확인해 주세요.")
-        if size > MAX_BODY_BYTES:
+        if size > max_body_bytes:
             raise AuthError(413, "BODY_TOO_LARGE", "요청이 너무 큽니다.")
     body = bytearray()
     async for chunk in request.stream():
-        if len(body) + len(chunk) > MAX_BODY_BYTES:
+        if len(body) + len(chunk) > max_body_bytes:
             raise AuthError(413, "BODY_TOO_LARGE", "요청이 너무 큽니다.")
         body.extend(chunk)
     try:
@@ -89,6 +89,10 @@ async def read_json(request: Request) -> dict:
     if not isinstance(value, dict):
         raise AuthError(422, "INVALID_INPUT", "입력 형식을 확인해 주세요.")
     return value
+
+
+async def read_json(request: Request) -> dict:
+    return await read_json_bounded(request, MAX_BODY_BYTES)
 
 
 @router.get("/session")

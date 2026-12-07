@@ -42,7 +42,8 @@ initialize_admin(database.engine, "recovery-test-original-password")
 sys.path[:0] = ["tests", "tests/integration"]
 helpers = runpy.run_path("tests/integration/test_knowledge_recovery.py")
 helpers["seed_restore_data"](database.engine, include_outcomes=True, include_events=True,
-                           include_projection=True, include_generation_requests=True)
+                           include_projection=True, include_generation_requests=True,
+                           include_grading_attempts=True)
 # 저장만 된 결과를 실제 replay 서비스로 게시한 뒤 백업합니다.
 with Session(database.engine) as session, session.begin():
     job_id = session.execute(text(
@@ -81,6 +82,7 @@ database.engine.dispose()
 """
 
 VERIFY = """
+import json
 from uuid import UUID
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -90,11 +92,13 @@ from personal_learning_app.knowledge_eligibility import claim_eligibility
 from personal_learning_app.learning import LearningUnitKey, RecipeKey
 from personal_learning_app.learning_storage import get_learning_unit, get_generation_recipe
 from personal_learning_app.learning_models import (
-    GradingJob, GradingOutcome, LearningControl, LearningEvent, LearningReplayJob,
+    GradingAttempt, GradingJob, GradingOutcome, LearningControl, LearningEvent, LearningReplayJob,
     QuizGenerationJob, QuizItem, QuizResponse, LearningUnitState, RecipeState,
     GenerationRequest, GenerationRequestSlot, GenerationAttempt,
 )
 from personal_learning_app.quiz_item_storage import get_generation_slots, get_quiz_item
+from personal_learning_app.quiz_generation_requests import _request_hash
+from personal_learning_app.quiz_grading import GradingPlan
 from personal_learning_app.quiz_storage import get_daily_generation
 from personal_learning_app.settings import Settings
 from personal_learning_app.db import Database
@@ -200,6 +204,13 @@ with Session(database.engine) as session, session.begin():
     assert grading.input_snapshot["request"]["response_id"] == str(response.id)
     assert grading.input_snapshot["request"]["answer"] == response.answer["text"]
     assert grading.input_snapshot["request"]["question"] == response.input_snapshot["item"]
+    attempt = session.get(GradingAttempt, UUID(int=10001))
+    request = GradingPlan.model_validate_json(json.dumps(grading.input_snapshot)).request
+    assert attempt.job_id == grading.id and attempt.request_id == request.request_id
+    assert attempt.input_hash == _request_hash(request) and attempt.attempt_no == 1
+    assert attempt.status == "STARTED" and attempt.execution_token == UUID(int=6008)
+    assert attempt.recovery_epoch is attempt.finished_at is attempt.result is None
+    assert attempt.error_code is attempt.retry_not_before is attempt.retry_after_seconds is None
     assert session.get(LearningControl, 1).next_receipt_seq == 3
     outcome = session.get(GradingOutcome, UUID(int=7007))
     assert outcome.response_id == UUID(int=7005) and outcome.status == "GRADED"
@@ -410,7 +421,7 @@ with tempfile.TemporaryDirectory() as directory:
         else:
             raise AssertionError("FULL import must not resume generation")
     artifacts_after = helpers["database_state"](database.engine)
-    for name in ("quiz_slots", "quiz_item_claims", "responses"):
+    for name in ("quiz_slots", "quiz_item_claims", "responses", "grading_attempts"):
         assert artifacts_after[name] == artifacts_before[name]
     for original in artifacts_before["quiz_items"]:
         current = next(row for row in artifacts_after["quiz_items"] if row["id"] == original["id"])

@@ -1,4 +1,4 @@
-"""등록된 생성·replay 작업을 처리합니다. 새 일일 세션과 작업은 만들지 않습니다."""
+"""등록된 생성·채점·replay 작업을 처리합니다. 새 일일 세션과 작업은 만들지 않습니다."""
 
 import asyncio
 import logging
@@ -11,9 +11,13 @@ from sqlalchemy.orm import Session
 
 from personal_learning_app.learning_models import (
     DailySession,
+    GradingJob,
     LearningControl,
     LearningReplayJob,
     QuizGenerationJob,
+    QuizItem,
+    QuizResponse,
+    QuizSlot,
 )
 from personal_learning_app.learning_replay_publication import (
     calculate_learning_replay,
@@ -42,6 +46,11 @@ from personal_learning_app.quiz_generation_service import (
     _context,
     check_scripted_permission,
     generate_scripted_drafts,
+)
+from personal_learning_app.quiz_grading_execution import (
+    claim_grading,
+    defer_grading,
+    grade_scripted_response,
 )
 from personal_learning_app.quiz_item_storage import ensure_generation_slots
 from personal_learning_app.quiz_storage import QuizStorageError, _now
@@ -152,6 +161,54 @@ def _claim_generation(engine, calls_allowed):
             expire_generation(session, job.id)
             return None
         return claim_generation(session, job.id)
+
+
+def _claim_grading(engine):
+    with Session(engine) as session, session.begin():
+        control = _available_control(session)
+        if control is None:
+            return None
+        now = _now(session)
+        daily = session.scalar(
+            select(DailySession)
+            .join(QuizGenerationJob, QuizGenerationJob.session_id == DailySession.id)
+            .join(QuizSlot, QuizSlot.generation_job_id == QuizGenerationJob.id)
+            .join(QuizItem, QuizItem.slot_id == QuizSlot.id)
+            .join(QuizResponse, QuizResponse.item_id == QuizItem.id)
+            .join(GradingJob, GradingJob.response_id == QuizResponse.id)
+            .where(
+                _due(GradingJob, now),
+                GradingJob.recovery_epoch.is_not_distinct_from(control.recovery_epoch),
+                QuizItem.invalidated_at.is_(None),
+            )
+            .order_by(GradingJob.next_run_at, GradingJob.id)
+            .with_for_update(of=DailySession, skip_locked=True)
+            .limit(1)
+        )
+        if daily is None:
+            return None
+        job = session.scalar(
+            select(GradingJob)
+            .join(QuizResponse, QuizResponse.id == GradingJob.response_id)
+            .join(QuizItem, QuizItem.id == QuizResponse.item_id)
+            .join(QuizSlot, QuizSlot.id == QuizItem.slot_id)
+            .join(QuizGenerationJob, QuizGenerationJob.id == QuizSlot.generation_job_id)
+            .where(
+                QuizGenerationJob.session_id == daily.id,
+                _due(GradingJob, now),
+                GradingJob.recovery_epoch.is_not_distinct_from(control.recovery_epoch),
+                QuizItem.invalidated_at.is_(None),
+            )
+            .order_by(GradingJob.next_run_at, GradingJob.id)
+            .with_for_update(of=GradingJob, skip_locked=True)
+            .limit(1)
+        )
+        return claim_grading(session, job.id) if job else None
+
+
+def _defer_grading(engine, claim):
+    with Session(engine) as session, session.begin():
+        defer_grading(session, claim)
 
 
 def _generation_step(engine, claim, *, after_call=False):
@@ -305,6 +362,27 @@ class LearningWorker:
                 _report(error)
             raise
 
+    async def _grading(self):
+        claim = await complete_before_cancel(asyncio.to_thread(_claim_grading, self.engine))
+        if claim is None:
+            return
+        try:
+            await complete_before_cancel(
+                grade_scripted_response(
+                    self.engine,
+                    claim,
+                    settings=self.settings,
+                    learning_llm=self.learning_llm,
+                    budget_allowed=self.budget_allowed,
+                )
+            )
+        except Exception:
+            try:
+                await complete_before_cancel(asyncio.to_thread(_defer_grading, self.engine, claim))
+            except Exception as error:
+                _report(error)
+            raise
+
     async def run_once(self, stop=None):
         if (
             await complete_before_cancel(asyncio.to_thread(self.database.readiness_code))
@@ -312,7 +390,7 @@ class LearningWorker:
         ):
             return True
         failed = False
-        for process in (self._replay, self._generation):
+        for process in (self._replay, self._generation, self._grading):
             if stop is not None and stop.is_set():
                 break
             try:

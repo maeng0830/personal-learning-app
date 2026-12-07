@@ -41,6 +41,7 @@ from personal_learning_app.learning_models import (
     Base,
     DailySession,
     GenerationRecipe,
+    GradingAttempt,
     GradingJob,
     GradingOutcome,
     LearningControl,
@@ -57,10 +58,12 @@ from personal_learning_app.learning_projection_storage import replace_learning_p
 from personal_learning_app.quiz import session_window
 from personal_learning_app.quiz_generation_execution import GenerationExecutionClaim
 from personal_learning_app.quiz_generation_requests import (
+    _request_hash,
     begin_generation_attempt,
     finish_generation_attempt,
     register_generation_request,
 )
+from personal_learning_app.quiz_grading import GradingPlan
 from personal_learning_app.quiz_grading_storage import _new_plan
 from personal_learning_app.quiz_item_storage import ensure_generation_slots, store_generated_item
 from personal_learning_app.quiz_outcome_storage import _outcome_values
@@ -101,6 +104,7 @@ def seed_restore_data(
     include_events=False,
     include_projection=False,
     include_generation_requests=False,
+    include_grading_attempts=False,
 ):
     """가짜 지식·여러 동기화 상태·폐기 전후 토큰을 실제 백업 검증에서도 재사용합니다."""
     for key in ("knowledge", "disabled", "empty", "broken", "reading"):
@@ -369,6 +373,26 @@ def seed_restore_data(
                 )
             )
             session.flush()
+
+            if include_grading_attempts:
+                grading = session.get(GradingJob, UUID(int=6007))
+                # 위 job에 저장된 요청 ID와 입력을 그대로 사용합니다.
+                request = GradingPlan.model_validate_json(
+                    json.dumps(grading.input_snapshot)
+                ).request
+                session.add(
+                    GradingAttempt(
+                        id=UUID(int=10001),
+                        job_id=grading.id,
+                        request_id=request.request_id,
+                        input_hash=_request_hash(request),
+                        attempt_no=1,
+                        execution_token=grading.execution_token,
+                        recovery_epoch=grading.recovery_epoch,
+                        started_at=now,
+                    )
+                )
+                session.flush()
 
         if include_outcomes:
             # 별도 과거 MCQ 결과와 미완료 주관식 작업을 함께 백업합니다.
