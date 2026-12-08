@@ -1,4 +1,5 @@
 import socket
+from contextlib import contextmanager
 from threading import Thread
 from time import monotonic, sleep
 
@@ -23,13 +24,13 @@ def chromium():
             browser.close()
 
 
-@pytest.fixture
-def browser_app(database_settings, migrated_engine):
+@contextmanager
+def serve_browser_app(database_settings, **options):
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
     origin = f"http://localhost:{listener.getsockname()[1]}"
     settings = database_settings.model_copy(update={"app_origin": origin})
-    app = create_app(settings)
+    app = create_app(settings, **options)
     server = uvicorn.Server(
         uvicorn.Config(app, log_config=None, access_log=False, proxy_headers=False)
     )
@@ -46,6 +47,12 @@ def browser_app(database_settings, migrated_engine):
         thread.join(timeout=5)
         listener.close()
         assert not thread.is_alive(), "Browser test application failed to stop"
+
+
+@pytest.fixture
+def browser_app(database_settings, migrated_engine):
+    with serve_browser_app(database_settings) as running:
+        yield running
 
 
 @pytest.fixture

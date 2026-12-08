@@ -1,4 +1,5 @@
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,6 +14,19 @@ def test_liveness_and_ui_work_without_database(client: TestClient):
     assert response.headers["content-type"].startswith("text/html")
     assert 'id="root"' in response.text
     assert client.get("/assets/app.js").status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/today", f"/quiz/{UUID(int=1)}", f"/quiz/{UUID(int=1)}/result"])
+def test_learning_routes_serve_only_the_spa_shell(client: TestClient, path: str):
+    response = client.get(path)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert 'id="root"' in response.text
+
+
+@pytest.mark.parametrize("path", ["/quiz/bad-id", "/quiz/history", "/today/unknown", "/learning"])
+def test_unimplemented_learning_routes_are_not_spa_html(client: TestClient, path: str):
+    assert client.get(path).status_code == 404
 
 
 def test_readiness_fails_without_database_and_does_not_leak_details(client: TestClient):
