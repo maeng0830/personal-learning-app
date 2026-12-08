@@ -1,5 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import QuizLearning from './QuizLearning'
+import type { LearningVisit } from './QuizLearning'
+import { createTodayEntry } from './quiz-api'
 
 type Status = 'loading' | 'ready' | 'unavailable'
 type SessionInfo =
@@ -58,9 +61,36 @@ export default function App() {
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const authRead = useRef<AbortController | null>(null)
+  const [visit, setVisit] = useState<LearningVisit>(() => ({
+    path: ['/', '/login'].includes(window.location.pathname) ? '/today' : window.location.pathname,
+    id: 0, today: createTodayEntry(),
+  }))
+
+  const navigate = useCallback((path: string) => {
+    window.history.pushState(null, '', path)
+    setVisit(previous => ({ path, id: previous.id + 1, today: createTodayEntry() }))
+  }, [])
+  const expired = useCallback(() => {
+    authRead.current?.abort()
+    setSession({ authenticated: false, admin_configured: true })
+    setStatus('ready')
+    setPassword('')
+    setMessage('로그인 유효 기간이 끝났습니다. 다시 로그인해 주세요.')
+  }, [])
+
+  useEffect(() => {
+    function popped() {
+      const path = ['/', '/login'].includes(window.location.pathname) ? '/today' : window.location.pathname
+      setVisit(previous => ({ path, id: previous.id + 1, today: createTodayEntry() }))
+    }
+    window.addEventListener('popstate', popped)
+    return () => window.removeEventListener('popstate', popped)
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
+    authRead.current = controller
     const timeoutId = window.setTimeout(() => {
       setStatus('unavailable')
       controller.abort()
@@ -84,7 +114,9 @@ export default function App() {
   useEffect(() => {
     if (!session?.authenticated) return
     const timeoutId = window.setTimeout(() => {
+      authRead.current?.abort()
       setSession({ authenticated: false, admin_configured: true })
+      setStatus('ready')
       setPassword('')
       setMessage('로그인 유효 기간이 끝났습니다. 다시 로그인해 주세요.')
     }, Math.max(0, Date.parse(session.expires_at) - Date.now()))
@@ -94,7 +126,6 @@ export default function App() {
   useEffect(() => {
     function recheck() {
       if (!busy && document.visibilityState === 'visible') {
-        setStatus('loading')
         setMessage('')
         setAttempt((current) => current + 1)
       }
@@ -139,8 +170,10 @@ export default function App() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password: input }),
       })
+      authRead.current?.abort()
       setSession(parseSession(await response.json()))
       setStatus('ready')
+      setVisit(previous => ({ ...previous, id: previous.id + 1, today: createTodayEntry() }))
     } catch (error) { showError(error) }
     finally { setBusy(false) }
   }
@@ -154,6 +187,7 @@ export default function App() {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf_token },
         body: '{}',
       })
+      authRead.current?.abort()
       setSession({ authenticated: false, admin_configured: true })
       setPassword('')
     } catch (error) { showError(error) }
@@ -161,10 +195,10 @@ export default function App() {
   }
 
   return (
-    <main>
+    <main className={session?.authenticated ? 'learning-shell' : undefined}>
       <p className="eyebrow">PERSONAL LEARNING APP</p>
-      <h1>배운 것을,<br />오래 기억하도록.</h1>
-      <p className="intro">공부한 지식을 회상하고 차근차근 복습하는 나만의 학습 공간입니다.</p>
+      {!session?.authenticated && <><h1>배운 것을,<br />오래 기억하도록.</h1>
+        <p className="intro">공부한 지식을 회상하고 차근차근 복습하는 나만의 학습 공간입니다.</p></>}
       <section aria-labelledby="auth-heading" aria-busy={busy || status === 'loading'}>
         <h2 id="auth-heading">{session?.authenticated && status === 'ready' ? '내 학습 공간' : '관리자 로그인'}</h2>
         {status === 'loading' && <p role="status">로그인 상태를 확인하고 있습니다.</p>}
@@ -190,11 +224,14 @@ export default function App() {
         {status === 'ready' && session?.authenticated && <>
           <p role="status">로그인되었습니다.</p>
           <p className="help">로그인 유지: {new Date(session.expires_at).toLocaleString('ko-KR')}까지</p>
-          <p>학습 기능을 준비하고 있습니다.</p>
           <button onClick={signOut} disabled={busy}>{busy ? '로그아웃 중…' : '로그아웃'}</button>
         </>}
         {message && <p className="error" role="alert">{message}</p>}
       </section>
+      {session?.authenticated && <div hidden={status !== 'ready'}>
+        <QuizLearning key={`${visit.id}:${session.csrf_token}`} visit={visit} csrf={session.csrf_token} enabled={status === 'ready' && !busy}
+          navigate={navigate} onExpired={expired} />
+      </div>}
     </main>
   )
 }
