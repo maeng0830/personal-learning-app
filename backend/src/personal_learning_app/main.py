@@ -15,6 +15,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from personal_learning_app.api.auth import router as auth_router
 from personal_learning_app.api.health import router as health_router
 from personal_learning_app.api.knowledge import router as knowledge_router
+from personal_learning_app.api.learning import router as learning_router
 from personal_learning_app.api.quiz import router as quiz_router
 from personal_learning_app.auth import AuthError
 from personal_learning_app.db import Database
@@ -237,12 +238,15 @@ def create_app(
     app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(knowledge_router)
+    app.include_router(learning_router)
     app.include_router(quiz_router)
     app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="assets")
 
     @app.get("/", include_in_schema=False)
     @app.get("/login", include_in_schema=False)
     @app.get("/today", include_in_schema=False)
+    @app.get("/history", include_in_schema=False)
+    @app.get("/learning", include_in_schema=False)
     @app.get("/quiz/{session_id:uuid}", include_in_schema=False)
     @app.get("/quiz/{session_id:uuid}/result", include_in_schema=False)
     def index() -> FileResponse:

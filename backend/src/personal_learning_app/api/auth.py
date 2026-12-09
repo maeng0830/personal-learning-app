@@ -24,6 +24,11 @@ COOKIE_NAME = "pla_session"
 MAX_BODY_BYTES = 4096
 
 
+def require_session_auth(request: Request) -> None:
+    if request.headers.getlist("authorization"):
+        raise AuthError(403, "SCOPE_FORBIDDEN", "관리자 세션으로 요청해 주세요.")
+
+
 def require_api_admin(request: Request, session: Session, *, write: bool = False) -> None:
     try:
         row = require_admin_session(session, request.cookies.get(COOKIE_NAME))

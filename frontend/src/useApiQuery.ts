@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { QuizRequestError, quizRequest } from './quiz-api'
+import { QuizRequestError, apiRequest } from './quiz-api'
 
-export function useQuizQuery<T>(path: string, parse: (value: unknown) => T, enabled: boolean,
+export function useApiQuery<T>(path: string, parse: (value: unknown) => T, enabled: boolean,
   onExpired: () => void, onData?: (value: T) => void) {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<Error | null>(null)
@@ -17,7 +17,7 @@ export function useQuizQuery<T>(path: string, parse: (value: unknown) => T, enab
       window.clearTimeout(timer)
       pending = true
       try {
-        const value = parse(await quizRequest(path, { signal: controller.signal }))
+        const value = parse(await apiRequest(path, { signal: controller.signal }))
         if (!controller.signal.aborted) { onData?.(value); setData(value); setError(null) }
       } catch (reason) {
         if (!controller.signal.aborted) {

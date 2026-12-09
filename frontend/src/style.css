@@ -73,6 +73,10 @@ textarea { width: 100%; border: 1px solid #899b91; border-radius: 6px; padding: 
 details { margin-top: 20px; line-height: 1.8; }
 summary { cursor: pointer; font-weight: 650; }
 .score-total { font-size: 1.5rem; font-weight: 650; }
+.learning-units { padding-left: 20px; overflow-wrap: anywhere; }
+.learning-units li + li { margin-top: 24px; }
+.learning-units h3 { font-size: 1.05rem; line-height: 1.7; }
+.learning-content section { overflow-wrap: anywhere; }
 @media (max-width: 600px) {
   .learning-shell { padding: 24px 16px 48px; }
   .metrics { grid-template-columns: 1fr 1fr; }

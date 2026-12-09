@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, MouseEvent, ReactNode } from 'react'
 import {
   QuizRequestError, parseItemResult, parseReceipt, parseSession, parseSessionResult,
-  parseToday, postQuiz, reasonText, statusText,
+  parseToday, parseHistory, parseLearningSummary, postQuiz, reasonText, statusText,
 } from './quiz-api'
-import type { Answer, ItemResult, QuizItem, QuizSession, Submission, createTodayEntry } from './quiz-api'
-import { useQuizQuery } from './useQuizQuery'
+import type { Answer, ItemResult, LearningUnitSummary, QuizItem, QuizSession, Submission, createTodayEntry } from './quiz-api'
+import { useApiQuery } from './useApiQuery'
 
 export type LearningVisit = { path: string; id: number; today: ReturnType<typeof createTodayEntry> }
 type Props = {
@@ -44,7 +44,7 @@ function SessionSummary({ session }: { session: QuizSession }) {
 }
 
 function TodayPage({ visit, csrf, enabled, navigate, onExpired }: Props) {
-  const query = useQuizQuery('/today', parseToday, enabled, onExpired)
+  const query = useApiQuery('/api/v1/quiz/today', parseToday, enabled, onExpired)
   const { refresh } = query
   const [entryError, setEntryError] = useState<Error | null>(null)
   const [entryDate, setEntryDate] = useState<string | null>(null)
@@ -151,7 +151,7 @@ function QuestionCard({ item, csrf, enabled, canAnswer, readOnly, onExpired, ref
   const observeResult = useCallback((value: ItemResult) => {
     if (value.availability === 'INVALIDATED') onInvalidated(item.id)
   }, [item.id, onInvalidated])
-  const result = useQuizQuery(`/items/${item.id}/result`, parseItemResult,
+  const result = useApiQuery(`/api/v1/quiz/items/${item.id}/result`, parseItemResult,
     enabled && (item.answered || phase === 'saved' || phase === 'uncertain'), onExpired, observeResult)
   const confirmed = item.answered || phase === 'saved' || result.data !== null
   const availability = invalidated || result.data?.availability === 'INVALIDATED' ? 'INVALIDATED' : item.availability
@@ -235,8 +235,8 @@ function QuestionCard({ item, csrf, enabled, canAnswer, readOnly, onExpired, ref
 
 function SessionPage(props: Props & { sessionId: string; results: boolean }) {
   const { enabled, sessionId, results, onExpired, navigate, csrf } = props
-  const session = useQuizQuery(`/sessions/${sessionId}`, parseSession, enabled, onExpired)
-  const summary = useQuizQuery(`/sessions/${sessionId}/result`, parseSessionResult, enabled && results, onExpired)
+  const session = useApiQuery(`/api/v1/quiz/sessions/${sessionId}`, parseSession, enabled, onExpired)
+  const summary = useApiQuery(`/api/v1/quiz/sessions/${sessionId}/result`, parseSessionResult, enabled && results, onExpired)
   const [invalidated, setInvalidated] = useState<Set<string>>(() => new Set())
   const onInvalidated = useCallback((id: string) => {
     setInvalidated(previous => previous.has(id) ? previous : new Set(previous).add(id))
@@ -279,12 +279,99 @@ function SessionPage(props: Props & { sessionId: string; results: boolean }) {
   </>
 }
 
+function HistoryPage({ search, enabled, onExpired, navigate }: Props & { search: string }) {
+  const query = useApiQuery(`/api/v1/quiz/history${search}`, parseHistory, enabled, onExpired)
+  const data = query.data
+  function nextPage(cursor: string) {
+    const params = new URLSearchParams(search)
+    params.set('cursor', cursor)
+    navigate(`/history?${params.toString()}`)
+  }
+  return <>
+    <h1 tabIndex={-1} id="learning-title">학습 이력</h1>
+    <p className="intro">날짜별 진행 상태와 이전에 저장한 답변·결과를 확인합니다.</p>
+    <ErrorNotice error={query.error} refresh={query.refresh} />
+    {!data && !query.error && <p role="status">학습 이력을 확인하고 있습니다.</p>}
+    {search && <Link path="/history" navigate={navigate}>최신 이력으로 이동</Link>}
+    {data?.items.length === 0 && <p>아직 학습 이력이 없습니다.</p>}
+    <div className="question-list">{data?.items.map(session => <article className="question-card" key={session.id}>
+      <h2>{session.session_date}</h2><SessionSummary session={session} />
+      {session.published_at ? <div className="actions">
+        <Link path={`/quiz/${session.id}`} navigate={navigate}>{session.session_date} 풀이 보기</Link>
+        <Link path={`/quiz/${session.id}/result`} navigate={navigate}>{session.session_date} 결과 보기</Link>
+      </div> : <p className="help">공개된 문제가 없는 이력입니다.</p>}
+    </article>)}</div>
+    {data?.next_cursor && <button type="button" className="secondary" disabled={!enabled || Boolean(query.error)}
+      onClick={() => nextPage(data.next_cursor!)}>이전 이력 보기</button>}
+  </>
+}
+
+const objectiveNames: Record<string, string> = {
+  RECALL: '회상', UNDERSTAND: '이해', COMPARE: '비교', APPLY: '적용', ANALYZE: '분석',
+}
+function UnitList({ title, units, limit }: { title: string; units: LearningUnitSummary[]; limit: number }) {
+  return <section aria-label={title}>
+    <h2>{title}</h2><p className="help">최대 {limit}개를 표시합니다.</p>
+    {units.length === 0 ? <p>해당하는 학습 단위가 없습니다.</p> : <ul className="learning-units">{units.map(unit =>
+      <li key={JSON.stringify([unit.vault_id, unit.concept_id, unit.objective])}>
+        <h3>{unit.title} · {objectiveNames[unit.objective] ?? unit.objective}</h3>
+        <p className="help">Vault: {unit.vault_id} · 개념: {unit.concept_id}</p>
+        {unit.theta === null ? <p>유효한 평가 기록이 아직 없습니다.</p> : <>
+          <p>숙련도 계산값: {unit.theta.toFixed(3)} · 유효 답변 {unit.effective_answer_count}개</p>
+          {unit.next_review_at && <p>다음 복습: {new Date(unit.next_review_at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} (한국 시간)</p>}
+          {unit.high_confidence_error_count > 0 && <p>최근 고확신 오답 {unit.high_confidence_error_count}개</p>}
+        </>}
+        {unit.reasons.length > 0 && <p className="help">현재 새 출제 조건을 충족하지 않습니다. 이전 학습 기록은 보존됩니다.</p>}
+      </li>)}</ul>}
+  </section>
+}
+function LearningSummaryPage({ enabled, onExpired }: Props) {
+  const query = useApiQuery('/api/v1/learning/summary', parseLearningSummary, enabled, onExpired)
+  const data = query.data
+  return <>
+    <h1 tabIndex={-1} id="learning-title">학습 현황</h1>
+    <p className="intro">게시된 학습 계산과 현재 출제 가능한 범위를 함께 확인합니다.</p>
+    <ErrorNotice error={query.error} refresh={query.refresh} />
+    {!data && !query.error && <p role="status">학습 현황을 확인하고 있습니다.</p>}
+    {data && <>
+      <p className="help">게시 버전 {data.published_source_version} · 입력 버전 {data.source_version}</p>
+      {data.pending && <p role="status">학습 상태 계산 중입니다. 아래 값은 이전에 게시된 결과이며 최신 입력의 결과가 아닙니다.</p>}
+      {data.recovery_required && <p role="status">복원 확인 대기 중입니다. 게시된 값을 최신 학습 상태로 신뢰할 수 없습니다.</p>}
+      {!data.projection_available && <p role="status">게시된 계산 버전을 확인하지 못해 수치를 표시하지 않습니다.</p>}
+      {data.counts && <>
+        <dl className="metrics">
+          <div><dt>유효 평가가 있는 단위</dt><dd>{data.counts.studied}개</dd></div>
+          <div><dt>평가 전 출제 가능 단위</dt><dd>{data.counts.new}개</dd></div>
+          <div><dt>복습 예정일 도래·출제 가능</dt><dd>{data.counts.due}개</dd></div>
+          <div><dt>고확신 오답 기록이 있는 단위</dt><dd>{data.counts.misconception}개</dd></div>
+        </dl>
+        <p className="help">출제 가능 수는 현재 지식 조건을 기준으로 하며 실제 생성은 설정·예산·계산 완료 조건도 충족해야 합니다.
+          학습 기록 중 {data.counts.blocked_studied}개 단위는 현재 새 출제 조건을 충족하지 않습니다.</p>
+        <p className="help">숙련도는 -3~3의 초기 계산값이며 정답률이 아닙니다. 낮은 값부터 표시하며 별도의 취약 판정 임계값은 사용하지 않습니다.
+          고확신 오답은 확신도 3~4로 제출한 오답의 최근 기록이며 사실 검증 결과를 뜻하지 않습니다.</p>
+        <UnitList title="평가 전 출제 가능 단위" units={data.new_units} limit={data.preview_limit} />
+        <UnitList title="복습 예정일이 된 단위" units={data.due_units} limit={data.preview_limit} />
+        <UnitList title="숙련도가 낮은 순서" units={data.weakest_units} limit={data.preview_limit} />
+        <UnitList title="고확신 오답 확인" units={data.misconception_units} limit={data.preview_limit} />
+      </>}
+    </>}
+  </>
+}
+
 export default function QuizLearning(props: Props) {
   const { visit } = props
-  const match = /^\/quiz\/([0-9a-f-]{36})(\/result)?$/i.exec(visit.path)
+  const [path, params] = visit.path.split('?', 2)
+  const match = /^\/quiz\/([0-9a-f-]{36})(\/result)?$/i.exec(path)
   useEffect(() => { document.getElementById('learning-title')?.focus() }, [visit.id])
   return <div className="learning-content">
-    {visit.path === '/today' ? <TodayPage {...props} />
+    <nav className="actions" aria-label="학습 메뉴">
+      <Link path="/today" navigate={props.navigate}>오늘의 학습</Link>
+      <Link path="/history" navigate={props.navigate}>학습 이력</Link>
+      <Link path="/learning" navigate={props.navigate}>학습 현황</Link>
+    </nav>
+    {path === '/today' ? <TodayPage {...props} />
+      : path === '/history' ? <HistoryPage {...props} search={params === undefined ? '' : `?${params}`} />
+      : path === '/learning' ? <LearningSummaryPage {...props} />
       : match ? <SessionPage {...props} sessionId={match[1]} results={Boolean(match[2])} />
       : <><h1 id="learning-title" tabIndex={-1}>화면을 찾지 못했습니다.</h1>
         <Link path="/today" navigate={props.navigate}>오늘 화면으로 이동</Link></>}

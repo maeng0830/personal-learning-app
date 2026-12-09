@@ -1,9 +1,12 @@
 import json
+import re
+from datetime import date
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import ValidationError
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from personal_learning_app.api.auth import (
@@ -12,6 +15,7 @@ from personal_learning_app.api.auth import (
     read_json_bounded,
     require_api_admin,
     require_origin,
+    require_session_auth,
 )
 from personal_learning_app.auth import AuthError
 from personal_learning_app.learning_models import DailySession
@@ -28,14 +32,50 @@ from personal_learning_app.quiz_response import AnswerSubmission
 from personal_learning_app.quiz_storage import QuizStorageError, _now
 from personal_learning_app.quiz_today import generate_today, today_view
 
-
-def quiz_auth_boundary(request: Request):
-    if request.headers.getlist("authorization"):
-        raise AuthError(403, "SCOPE_FORBIDDEN", "관리자 세션으로 요청해 주세요.")
-
-
-router = APIRouter(prefix="/api/v1/quiz", dependencies=[Depends(quiz_auth_boundary)])
+router = APIRouter(prefix="/api/v1/quiz", dependencies=[Depends(require_session_auth)])
 JsonBody = Annotated[dict, Depends(read_json)]
+
+
+@router.get("/history")
+def history(request: Request, database: ReadyDatabase):
+    engine = database.engine.execution_options(isolation_level="REPEATABLE READ")
+    with Session(engine) as session, session.begin():
+        require_api_admin(request, session)
+        params = request.query_params
+        if any(key not in {"limit", "cursor"} or len(params.getlist(key)) != 1 for key in params):
+            raise AuthError(422, "INVALID_INPUT", "조회 조건을 확인해 주세요.")
+        limit = params.get("limit", "20")
+        if re.fullmatch(r"(?:[1-9][0-9]?|100)", limit) is None:
+            raise AuthError(422, "INVALID_INPUT", "조회 개수는 1~100이어야 합니다.")
+        limit = int(limit)
+        statement = select(DailySession)
+        if "cursor" in params:
+            cursor = params["cursor"]
+            try:
+                if len(cursor) != 47 or cursor[10] != "_":
+                    raise ValueError
+                day, identifier = date.fromisoformat(cursor[:10]), UUID(cursor[11:])
+                if cursor != f"{day.isoformat()}_{identifier}":
+                    raise ValueError
+            except ValueError:
+                raise AuthError(422, "INVALID_INPUT", "페이지 위치를 확인해 주세요.") from None
+            statement = statement.where(
+                tuple_(DailySession.session_date, DailySession.id) < (day, identifier)
+            )
+        rows = session.scalars(
+            statement.order_by(DailySession.session_date.desc(), DailySession.id.desc()).limit(
+                limit + 1
+            )
+        ).all()
+        now = _now(session)
+        items = [session_view(session, row, now) for row in rows[:limit]]
+        last = rows[limit - 1] if len(rows) > limit else None
+        payload = dict(
+            items=items,
+            next_cursor=f"{last.session_date.isoformat()}_{last.id}" if last else None,
+        )
+        require_api_admin(request, session)
+        return payload
 
 
 @router.get("/today")

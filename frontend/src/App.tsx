@@ -54,6 +54,11 @@ function parseSession(value: unknown): SessionInfo {
   throw new Error('Invalid session response')
 }
 
+function learningPath() {
+  const { pathname, search } = window.location
+  return ['/', '/login'].includes(pathname) ? '/today' : pathname + search
+}
+
 export default function App() {
   const [status, setStatus] = useState<Status>('loading')
   const [session, setSession] = useState<SessionInfo | null>(null)
@@ -63,7 +68,7 @@ export default function App() {
   const [message, setMessage] = useState('')
   const authRead = useRef<AbortController | null>(null)
   const [visit, setVisit] = useState<LearningVisit>(() => ({
-    path: ['/', '/login'].includes(window.location.pathname) ? '/today' : window.location.pathname,
+    path: learningPath(),
     id: 0, today: createTodayEntry(),
   }))
 
@@ -81,7 +86,7 @@ export default function App() {
 
   useEffect(() => {
     function popped() {
-      const path = ['/', '/login'].includes(window.location.pathname) ? '/today' : window.location.pathname
+      const path = learningPath()
       setVisit(previous => ({ path, id: previous.id + 1, today: createTodayEntry() }))
     }
     window.addEventListener('popstate', popped)

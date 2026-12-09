@@ -32,6 +32,19 @@ export type SessionResult = QuizSession & {
   total_score: number | null; total_max_score: number | null; graded_count: number
   unanswered_count: number; learning_pending: boolean; recovery_required: boolean
 }
+export type QuizHistory = { items: QuizSession[]; next_cursor: string | null }
+export type LearningUnitSummary = {
+  vault_id: string; concept_id: string; objective: string; title: string; reasons: string[]
+  theta: number | null; uncertainty: number | null; effective_answer_count: string
+  next_review_at: string | null; high_confidence_error_count: number
+}
+export type LearningSummary = {
+  as_of: string; source_version: string; published_source_version: string
+  pending: boolean; recovery_required: boolean; projection_available: boolean; preview_limit: number
+  counts: { studied: number; new: number; due: number; misconception: number; blocked_studied: number } | null
+  new_units: LearningUnitSummary[]; due_units: LearningUnitSummary[]
+  weakest_units: LearningUnitSummary[]; misconception_units: LearningUnitSummary[]
+}
 
 const reasons: Record<string, string> = {
   NOT_CONFIGURED: '문제 생성과 채점 설정이 아직 준비되지 않았습니다.',
@@ -79,7 +92,7 @@ export class QuizRequestError extends Error {
   constructor(status: number, code: string) {
     super(status === 401 ? reasonText('AUTH_REQUIRED')
       : status === 403 ? '요청을 확인하지 못했습니다. 로그인 상태를 다시 확인해 주세요.'
-      : status === 422 ? '답변과 확신도 입력을 확인해 주세요.'
+      : status === 422 ? code === 'INVALID_ANSWER' ? '답변과 확신도 입력을 확인해 주세요.' : '요청 내용을 확인해 주세요.'
       : status >= 500 ? '서버 연결을 확인하지 못했습니다. 입력은 이 화면에 보존합니다.'
       : reasonText(code))
     this.status = status
@@ -87,11 +100,11 @@ export class QuizRequestError extends Error {
   }
 }
 
-export async function quizRequest(path: string, options: RequestInit = {}): Promise<unknown> {
+export async function apiRequest(path: string, options: RequestInit = {}): Promise<unknown> {
   const timeout = AbortSignal.timeout(10_000)
   let response: Response
   try {
-    response = await fetch(`/api/v1/quiz${path}`, {
+    response = await fetch(path, {
       ...options, credentials: 'same-origin', cache: 'no-store',
       signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
     })
@@ -107,7 +120,7 @@ export async function quizRequest(path: string, options: RequestInit = {}): Prom
   return value
 }
 export function postQuiz(path: string, csrf: string, body: object) {
-  return quizRequest(path, { method: 'POST', headers: {
+  return apiRequest(`/api/v1/quiz${path}`, { method: 'POST', headers: {
     'Content-Type': 'application/json', 'X-CSRF-Token': csrf,
   }, body: JSON.stringify(body) })
 }
@@ -184,6 +197,42 @@ export function parseSessionResult(value: unknown): SessionResult {
   return value as SessionResult
 }
 
+export function parseHistory(value: unknown): QuizHistory {
+  required(object(value) && Array.isArray(value.items) && value.items.length <= 100 &&
+    (value.next_cursor === null || typeof value.next_cursor === 'string'))
+  value.items.forEach(parseSession)
+  return value as QuizHistory
+}
+export function parseLearningSummary(value: unknown): LearningSummary {
+  required(object(value) && typeof value.as_of === 'string' && Number.isFinite(Date.parse(value.as_of)))
+  for (const key of ['source_version', 'published_source_version']) {
+    required(typeof value[key] === 'string' && /^\d+$/.test(value[key]))
+  }
+  for (const key of ['pending', 'recovery_required', 'projection_available']) required(typeof value[key] === 'boolean')
+  required(Number.isInteger(value.preview_limit) && Number(value.preview_limit) > 0 && Number(value.preview_limit) <= 100)
+  if (value.counts !== null) {
+    required(object(value.counts))
+    for (const key of ['studied', 'new', 'due', 'misconception', 'blocked_studied']) {
+      required(Number.isInteger(value.counts[key]) && Number(value.counts[key]) >= 0)
+    }
+  }
+  required(value.projection_available === (value.counts !== null))
+  for (const key of ['new_units', 'due_units', 'weakest_units', 'misconception_units']) {
+    const units = value[key]
+    required(Array.isArray(units) && units.length <= Number(value.preview_limit))
+    for (const unit of units) {
+      required(object(unit) && strings(unit.reasons))
+      for (const field of ['vault_id', 'concept_id', 'objective', 'title', 'effective_answer_count']) required(typeof unit[field] === 'string')
+      required(/^\d+$/.test(String(unit.effective_answer_count)))
+      required(unit.theta === null || (typeof unit.theta === 'number' && Number.isFinite(unit.theta) && unit.theta >= -3 && unit.theta <= 3))
+      required(unit.uncertainty === null || (typeof unit.uncertainty === 'number' && Number.isFinite(unit.uncertainty) && unit.uncertainty >= 0 && unit.uncertainty <= 1))
+      required(unit.next_review_at === null || (typeof unit.next_review_at === 'string' && Number.isFinite(Date.parse(unit.next_review_at))))
+      required(Number.isInteger(unit.high_confidence_error_count) && Number(unit.high_confidence_error_count) >= 0)
+    }
+  }
+  return value as LearningSummary
+}
+
 export function createTodayEntry() {
   let subscribers = 0
   let request: Promise<Today> | undefined
@@ -195,7 +244,7 @@ export function createTodayEntry() {
       if (!request) {
         const enteredVisible = document.visibilityState === 'visible'
         request = (async () => {
-          const value = parseToday(await quizRequest('/today'))
+          const value = parseToday(await apiRequest('/api/v1/quiz/today'))
           if (enteredVisible && !cancelled && subscribers > 0 && document.visibilityState === 'visible' &&
               value.generation_action !== 'NONE') {
             return parseToday(await postQuiz('/today/generate', csrf, {}))

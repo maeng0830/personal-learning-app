@@ -44,16 +44,8 @@ from personal_learning_app.quiz_storage import QuizStorageError
 ROLES = ("REVIEW", "STANDARD", "CHALLENGE", "SUBJECTIVE")
 
 
-def select_generation_plan(session, now: datetime) -> GenerationPlan | None:
-    """호출자는 일관된 읽기 또는 지식→control 잠금과 최신 projection을 보장합니다."""
-    control = session.get(LearningControl, 1, populate_existing=True)
-    if control.recovery_required:
-        raise QuizStorageError("RECOVERY_REQUIRED")
-    if (
-        control.projection_rebuild_required
-        or control.source_version != control.published_source_version
-    ):
-        raise QuizStorageError("LEARNING_STATE_PENDING")
+def load_learning_candidates(session, now: datetime):
+    """선정과 현황이 공유하는 현재 지식/학습 입력입니다. 호출자는 읽기 snapshot을 보장합니다."""
     states = {
         LearningUnitKey(vault_id=u.vault_id, concept_id=u.concept_id, objective=u.objective): state
         for u, state in session.execute(
@@ -76,20 +68,6 @@ def select_generation_plan(session, now: datetime) -> GenerationPlan | None:
             .join(DailySession, DailySession.id == QuizGenerationJob.session_id)
             .where(DailySession.published_at.is_not(None), QuizSlot.status == "VALIDATED")
             .group_by(LearningUnit.vault_id, LearningUnit.concept_id, LearningUnit.objective)
-        )
-    }
-    offsets = {
-        RecipeKey(
-            prior_version=r.prior_version,
-            format=r.format,
-            objective=r.objective,
-            reasoning_depth=r.reasoning_depth,
-            context_complexity=r.context_complexity,
-        ): state.calibration_offset
-        for r, state in session.execute(
-            select(GenerationRecipe, RecipeState).join(
-                RecipeState, RecipeState.recipe_id == GenerationRecipe.id
-            )
         )
     }
     rows = session.execute(
@@ -174,6 +152,34 @@ def select_generation_plan(session, now: datetime) -> GenerationPlan | None:
                 ClaimContext(vault_id=scope.vault_id, import_id=scope.current_import_id, claim=core)
                 for core in claims
             )
+    return candidates, contexts
+
+
+def select_generation_plan(session, now: datetime) -> GenerationPlan | None:
+    """호출자는 일관된 읽기 또는 지식→control 잠금과 최신 projection을 보장합니다."""
+    control = session.get(LearningControl, 1, populate_existing=True)
+    if control.recovery_required:
+        raise QuizStorageError("RECOVERY_REQUIRED")
+    if (
+        control.projection_rebuild_required
+        or control.source_version != control.published_source_version
+    ):
+        raise QuizStorageError("LEARNING_STATE_PENDING")
+    candidates, contexts = load_learning_candidates(session, now)
+    offsets = {
+        RecipeKey(
+            prior_version=r.prior_version,
+            format=r.format,
+            objective=r.objective,
+            reasoning_depth=r.reasoning_depth,
+            context_complexity=r.context_complexity,
+        ): state.calibration_offset
+        for r, state in session.execute(
+            select(GenerationRecipe, RecipeState).join(
+                RecipeState, RecipeState.recipe_id == GenerationRecipe.id
+            )
+        )
+    }
     remaining = [candidate for candidate in candidates if not candidate.reasons]
     chosen, slots, choices = [], [], []
     for slot_no, role in enumerate(ROLES, 1):
