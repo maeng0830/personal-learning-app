@@ -1,6 +1,7 @@
 import importlib
 from copy import deepcopy
 from datetime import timedelta
+from time import monotonic
 from types import SimpleNamespace
 
 import pytest
@@ -30,7 +31,12 @@ def quiz_browser(database_settings, migrated_engine, chromium, monkeypatch):
         p.now = session_window(session.scalar(select(func.clock_timestamp())))[1] - timedelta(
             hours=12
         )
-    # 생성·제출·replay가 하나의 DB 날짜를 사용하며 실제 실행 시각/자정에 의존하지 않습니다.
+    # 날짜는 고정하고 경과 시간은 진행시켜 worker의 backoff/lease도 실제처럼 흐르게 합니다.
+    started = monotonic()
+
+    def now(_):
+        return p.now + timedelta(seconds=monotonic() - started)
+
     for name in (
         "quiz_storage",
         "quiz_today",
@@ -50,9 +56,10 @@ def quiz_browser(database_settings, migrated_engine, chromium, monkeypatch):
         "learning_replay_input",
         "learning_replay_publication",
         "api.quiz",
+        "api.learning",
     ):
         module = importlib.import_module(f"personal_learning_app.{name}")
-        monkeypatch.setattr(module, "_now", lambda _: p.now)
+        monkeypatch.setattr(module, "_now", now)
     register(p.engine)
     p.document = document_for()
     p.document["concepts"][0]["learning_objectives"] = [
