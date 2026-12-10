@@ -36,11 +36,46 @@ def get_learning_events(session: Session, response_id: UUID) -> tuple[LearningEv
         )
 
 
-def _event_values(session, response, outcome, event_type, item):
+def response_learning_input(session, response, *, score, max_score, valid):
+    """같은 읽기 snapshot 또는 업무 잠금에서 계산 입력과 단위/Recipe 연결을 검증합니다."""
     try:
         snapshot = response.input_snapshot
         if type(snapshot["schema_version"]) is not int or snapshot["schema_version"] != 1:
             raise ValueError("Unsupported response snapshot")
+        observation = LearningObservation.model_validate_json(
+            json.dumps(
+                dict(
+                    response_id=str(response.id),
+                    receipt_seq=response.receipt_seq,
+                    accepted_at=response.accepted_at.isoformat(),
+                    confidence=response.confidence,
+                    unit=snapshot["slot"]["unit"],
+                    recipe=snapshot["slot"]["recipe"],
+                    item_estimated_b=snapshot["item_estimated_b"],
+                    score=score,
+                    max_score=max_score,
+                    contribution_weight=snapshot["contribution_weight"],
+                    parameters=snapshot["parameters"],
+                    valid=valid,
+                )
+            )
+        )
+    except ValidationError, ValueError, TypeError, KeyError:
+        raise QuizStorageError("LEARNING_INPUT_INVALID") from None
+    unit = get_learning_unit(session, observation.unit)
+    recipe = get_generation_recipe(session, observation.recipe)
+    slot = session.execute(
+        select(QuizSlot.unit_id, QuizSlot.recipe_id)
+        .join(QuizItem, QuizItem.slot_id == QuizSlot.id)
+        .where(QuizItem.id == response.item_id)
+    ).one_or_none()
+    if unit is None or recipe is None or slot is None or tuple(slot) != (unit.id, recipe.id):
+        raise QuizStorageError("LEARNING_INPUT_INVALID")
+    return observation, unit.id, recipe.id
+
+
+def _event_values(session, response, outcome, event_type, item):
+    try:
         if outcome.response_id != response.id:
             raise ValueError("Outcome does not match response")
         if event_type == "GRADED" and outcome.status != "GRADED":
@@ -57,42 +92,22 @@ def _event_values(session, response, outcome, event_type, item):
             invalidation = dict(
                 at=item.invalidated_at.astimezone(UTC).isoformat(), reason=item.invalidation_reason
             )
-        observation = LearningObservation.model_validate_json(
-            json.dumps(
-                dict(
-                    response_id=str(response.id),
-                    receipt_seq=response.receipt_seq,
-                    accepted_at=response.accepted_at.isoformat(),
-                    confidence=response.confidence,
-                    unit=snapshot["slot"]["unit"],
-                    recipe=snapshot["slot"]["recipe"],
-                    item_estimated_b=snapshot["item_estimated_b"],
-                    score=outcome.score,
-                    max_score=outcome.max_score,
-                    contribution_weight=snapshot["contribution_weight"],
-                    parameters=snapshot["parameters"],
-                    valid=event_type == "GRADED",
-                )
-            )
-        )
     except ValidationError, ValueError, TypeError, KeyError:
         raise QuizStorageError("LEARNING_INPUT_INVALID") from None
-    unit = get_learning_unit(session, observation.unit)
-    recipe = get_generation_recipe(session, observation.recipe)
-    slot = session.execute(
-        select(QuizSlot.unit_id, QuizSlot.recipe_id)
-        .join(QuizItem, QuizItem.slot_id == QuizSlot.id)
-        .where(QuizItem.id == response.item_id)
-    ).one_or_none()
-    if unit is None or recipe is None or slot is None or tuple(slot) != (unit.id, recipe.id):
-        raise QuizStorageError("LEARNING_INPUT_INVALID")
+    observation, unit_id, recipe_id = response_learning_input(
+        session,
+        response,
+        score=outcome.score,
+        max_score=outcome.max_score,
+        valid=event_type == "GRADED",
+    )
     return dict(
         response_id=response.id,
         outcome_id=outcome.id,
         event_type=event_type,
         receipt_seq=response.receipt_seq,
-        unit_id=unit.id,
-        recipe_id=recipe.id,
+        unit_id=unit_id,
+        recipe_id=recipe_id,
         data=dict(
             schema_version=1,
             event_type=event_type,

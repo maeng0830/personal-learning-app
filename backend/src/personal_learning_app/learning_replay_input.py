@@ -50,41 +50,49 @@ def load_learning_replay_input(engine: Engine, claim: LearningReplayClaim) -> Le
             ):
                 raise QuizStorageError("REPLAY_INPUT_CHANGED")
             read_at = _now(session)
-            rows = session.execute(
-                select(LearningEvent, QuizResponse, GradingOutcome, QuizItem)
-                .join(QuizResponse, QuizResponse.id == LearningEvent.response_id)
-                .join(GradingOutcome, GradingOutcome.id == LearningEvent.outcome_id)
-                .join(QuizItem, QuizItem.id == QuizResponse.item_id)
-                .order_by(LearningEvent.source_version)
-            ).all()
-            if len(rows) != claim.target_source_version:
-                raise QuizStorageError("LEARNING_EVENT_MISSING")
-            combined = {}
-            excluded = set()
-            invalidated = set()
-            for version, (event, response, outcome, item) in enumerate(rows, 1):
-                if event.source_version != version:
-                    raise QuizStorageError("LEARNING_EVENT_MISSING")
-                values = _event_values(session, response, outcome, event.event_type, item=item)
-                if any(getattr(event, key) != value for key, value in values.items()):
-                    raise QuizStorageError("LEARNING_INPUT_INVALID")
-                if event.response_id in excluded:
-                    raise QuizStorageError("LEARNING_INPUT_INVALID")
-                try:
-                    observation = LearningObservation.model_validate_json(
-                        json.dumps(event.data["observation"])
-                    )
-                except ValueError, TypeError, KeyError:
-                    raise QuizStorageError("LEARNING_INPUT_INVALID") from None
-                combined[event.response_id] = observation
-                if event.event_type == "EXCLUDED":
-                    excluded.add(event.response_id)
-                if item.invalidated_at is not None:
-                    invalidated.add(event.response_id)
-            if invalidated - excluded:
-                raise QuizStorageError("LEARNING_EVENT_MISSING")
-            observations = tuple(sorted(combined.values(), key=lambda value: value.receipt_seq))
-            if len({value.receipt_seq for value in observations}) != len(observations):
-                raise QuizStorageError("LEARNING_INPUT_INVALID")
+            observations = read_learning_observations(session, claim.target_source_version)
             result = LearningReplayInput(claim, read_at, observations)
     return result
+
+
+def read_learning_observations(
+    session: Session, source_version: int
+) -> tuple[LearningObservation, ...]:
+    """같은 snapshot 또는 지식/control 잠금 안에서 고정 입력을 재현합니다. 쓰지 않습니다."""
+    rows = session.execute(
+        select(LearningEvent, QuizResponse, GradingOutcome, QuizItem)
+        .join(QuizResponse, QuizResponse.id == LearningEvent.response_id)
+        .join(GradingOutcome, GradingOutcome.id == LearningEvent.outcome_id)
+        .join(QuizItem, QuizItem.id == QuizResponse.item_id)
+        .order_by(LearningEvent.source_version)
+    ).all()
+    if len(rows) != source_version:
+        raise QuizStorageError("LEARNING_EVENT_MISSING")
+    combined = {}
+    excluded = set()
+    invalidated = set()
+    for version, (event, response, outcome, item) in enumerate(rows, 1):
+        if event.source_version != version:
+            raise QuizStorageError("LEARNING_EVENT_MISSING")
+        values = _event_values(session, response, outcome, event.event_type, item=item)
+        if any(getattr(event, key) != value for key, value in values.items()):
+            raise QuizStorageError("LEARNING_INPUT_INVALID")
+        if event.response_id in excluded:
+            raise QuizStorageError("LEARNING_INPUT_INVALID")
+        try:
+            observation = LearningObservation.model_validate_json(
+                json.dumps(event.data["observation"])
+            )
+        except ValueError, TypeError, KeyError:
+            raise QuizStorageError("LEARNING_INPUT_INVALID") from None
+        combined[event.response_id] = observation
+        if event.event_type == "EXCLUDED":
+            excluded.add(event.response_id)
+        if item.invalidated_at is not None:
+            invalidated.add(event.response_id)
+    if invalidated - excluded:
+        raise QuizStorageError("LEARNING_EVENT_MISSING")
+    observations = tuple(sorted(combined.values(), key=lambda value: value.receipt_seq))
+    if len({value.receipt_seq for value in observations}) != len(observations):
+        raise QuizStorageError("LEARNING_INPUT_INVALID")
+    return observations

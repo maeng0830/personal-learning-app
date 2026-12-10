@@ -164,6 +164,8 @@ def test_restore_guidance_orders_migration_preparation_and_password_reset(
     assert output.index("build app") < output.index("alembic upgrade head")
     assert output.index("alembic upgrade head") < output.index("recovery prepare-restore")
     assert output.index("recovery prepare-restore") < output.index("admin reset-password")
+    assert output.index("admin reset-password") < output.index("recovery resume-jobs --dry-run")
+    assert any(line.endswith("recovery resume-jobs") for line in output.splitlines())
     commands = [line for line in output.splitlines() if line.startswith("docker compose")]
     assert all("-p pla-restore-example" in line for line in commands)
     assert not any(" up " in line or " -T " in line for line in commands)

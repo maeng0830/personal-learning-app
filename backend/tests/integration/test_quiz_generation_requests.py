@@ -489,16 +489,24 @@ def test_fixed_inputs_attempt_identity_and_completed_results_cannot_be_updated(r
 def test_migration_preserves_existing_history_and_adds_no_requests(
     database_engine, migration_command
 ):
-    subprocess.run(
-        migration_command[:-1] + ["0014_learning_projection"], check=True, capture_output=True
-    )
+    subprocess.run(migration_command, check=True, capture_output=True)
     seed_restore_data(
         database_engine, include_outcomes=True, include_events=True, include_projection=True
+    )
+    subprocess.run(
+        migration_command[:-2] + ["downgrade", "0014_learning_projection"],
+        check=True,
+        capture_output=True,
     )
     before = database_state(database_engine, reflect=True)
     subprocess.run(migration_command, check=True, capture_output=True)
     after = database_state(database_engine)
-    assert all(after[name] == rows for name, rows in before.items())
+    expected = dict(before)
+    expected["learning_replay_jobs"] = [
+        row | dict(recovery_heads=None, closed_reason=None)
+        for row in before["learning_replay_jobs"]
+    ]
+    assert all(after[name] == rows for name, rows in expected.items())
     assert all(after[name] == [] for name in TABLES)
     with database_engine.connect() as connection:
         assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []

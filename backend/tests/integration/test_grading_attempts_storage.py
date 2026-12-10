@@ -93,9 +93,7 @@ def test_restore_preserves_started_attempt_and_original_owner(seeded):
 
 @pytest.mark.fresh_database
 def test_migration_preserves_legacy_jobs_and_matches_metadata(database_engine, migration_command):
-    subprocess.run(
-        migration_command[:-1] + ["0015_generation_requests"], check=True, capture_output=True
-    )
+    subprocess.run(migration_command, check=True, capture_output=True)
     seed_restore_data(
         database_engine,
         include_outcomes=True,
@@ -103,11 +101,21 @@ def test_migration_preserves_legacy_jobs_and_matches_metadata(database_engine, m
         include_projection=True,
         include_generation_requests=True,
     )
+    subprocess.run(
+        migration_command[:-2] + ["downgrade", "0015_generation_requests"],
+        check=True,
+        capture_output=True,
+    )
     before = database_state(database_engine, reflect=True)
     subprocess.run(migration_command, check=True, capture_output=True)
     after = database_state(database_engine)
     assert not after["grading_attempts"]
-    assert all(after[name] == rows for name, rows in before.items())
+    expected = dict(before)
+    expected["learning_replay_jobs"] = [
+        row | dict(recovery_heads=None, closed_reason=None)
+        for row in before["learning_replay_jobs"]
+    ]
+    assert all(after[name] == rows for name, rows in expected.items())
     with database_engine.connect() as connection:
         assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []
     subprocess.run(

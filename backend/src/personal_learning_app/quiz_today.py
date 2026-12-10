@@ -87,6 +87,9 @@ def _action(session, current, control, now, settings, client, allowed):
                 raise QuizStorageError("GENERATION_PLAN_INVALID")
             uses = generation_knowledge_uses(session, plan)
             if any(use.permanent_reason for use in uses):
+                if job.recovery_approved_at is not None:
+                    # 복구 승인 후의 철회 마감도 오늘 화면 POST에서만 공개/종료합니다.
+                    return "RESUME", None, plan
                 raise QuizStorageError("KNOWLEDGE_CHANGED")
             if any(not use.available for use in uses):
                 raise QuizStorageError("GENERATION_KNOWLEDGE_PENDING")

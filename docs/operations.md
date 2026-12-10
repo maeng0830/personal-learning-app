@@ -200,13 +200,27 @@ python3 scripts/manage-db.py restore .local/backups/실제-백업-파일.dump
 
 검증이 끝난 격리 DB만 삭제하려면 도구가 출력한 마지막 `down --volumes --remove-orphans` 명령을 사용합니다. 삭제 대상의 `-p`가 출력된 `pla-restore-...`인지 확인합니다. 운영 프로젝트의 볼륨 삭제 명령으로 바꿔 실행하지 않습니다.
 
-### 학습 작업 복구의 현재 범위와 후속 설계
+### 학습 작업의 명시적 재개
 
-현재 `prepare-restore`는 토큰 폐기·scope 차단과 함께 전역 보류·미완료 생성/채점/replay 작업 보류를 수행합니다. 확정된 채점 결과·점수/feedback과 원본 답변·학습 이벤트/source version과 단위/Recipe 계산 결과는 보존합니다. 전역 보류 중 내부 생성 등록은 `RECOVERY_REQUIRED`로 거부되며 조회·인증 관리·새 FULL 가져오기는 가능합니다. 재시작·비밀번호 재설정·새 FULL은 전역 보류를 해제하지 않습니다. 생성/채점/replay 실행기와 `resume-jobs` 명령은 아직 구현되지 않았으므로 현재는 학습 작업을 재개할 수 없습니다. DB에서 보류 플래그를 수동으로 지우는 절차는 제공하지 않습니다. 다음은 [퀴즈·학습 루프의 복원 계약](design/quiz-and-learning.md#93-복원과-재현-불가)에 따라 확장할 설계이며 현재 사용할 명령 안내가 아닙니다.
+복원 준비·관리자 비밀번호 재설정 후 필요한 scope에 새 revision의 FULL을 가져옵니다. 재시작·비밀번호 변경·FULL 성공만으로 학습 전역 보류를 해제하지 않습니다. 복원 도구가 출력한 **동일 격리 프로젝트의 `run --rm --no-deps app` 접두사** 뒤에 다음 명령을 붙입니다. 운영 프로젝트 명령으로 바꿔 실행하지 않습니다.
 
-현재 replay 작업도 복원 준비가 미완료 작업을 `BLOCKED_BY_RECOVERY`로 보류하고 target·최초 이전 상태·다음 실행 시각을 보존하며 실행 token/lease를 무효화합니다. 관리·조회·새 FULL 가져오기는 허용합니다. 후속 재개 기능에서는 전역 보류가 풀리기 전까지 새 학습과 작업 실행을 막고, 같은 격리 프로젝트의 로컬 recovery CLI에서 `resume-jobs --dry-run`으로 계획을 조회하고 대화형 `resume-jobs`로 재검사·승인합니다. 조건을 충족하지 못한 개별 작업은 보류를 유지합니다.
+```text
+python -m personal_learning_app.recovery resume-jobs --dry-run
+python -m personal_learning_app.recovery resume-jobs
+```
 
-과거 생성은 종료하고 당일 생성은 승인 후에도 오늘 화면 POST를 기다립니다. 미완료 채점은 유효한 입력·남은 시도 조건을 확인한 뒤 재개하며, 최신 target의 replay가 복원된 학습 상태를 재검증합니다. 완료·최종 미채점·미확정 과금 작업은 자동으로 다시 실행하지 않습니다. 실제 명령·오류·권한·격리 복원 검증 결과는 기능 구현 시 이 문서에 갱신합니다.
+첫 명령은 일반 사용자의 읽기 전용 계획 조회이며 TTY가 없어도 됩니다. epoch와 작업 ID/종류·현재/이전 상태·동작/사유 코드만 출력합니다. 답변·근거·키·토큰은 출력하지 않습니다. 두 번째 명령은 일반 사용자의 대화형 TTY에서 계획을 다시 조회하고 `RESUME` 확인을 받습니다. 비밀번호 재설정 완료를 먼저 확인하며 이 확인은 비밀번호 변경을 대신하지 않습니다. 쓰기 명령에 `-T`를 추가하거나 확인 문구를 파이프로 전달하지 않습니다.
+
+적용 직전에 epoch·head/등록 version·고정 입력·작업/시도/확정 결과를 다시 대조합니다. 확인 중 데이터나 날짜가 바뀌면 `다시 조회` 안내와 함께 적용하지 않습니다. 중간 실패는 모두 rollback합니다. dry-run 결과 파일이나 지난 승인을 실행 권한으로 사용하지 않습니다. migration `0017_recovery_replay_heads`는 복구 replay가 확인한 head와 이전 작업의 `RECOVERY_SUPERSEDED` 사유를 보존하므로 현재 코드의 `alembic upgrade head`가 선행되어야 합니다.
+
+- `APPROVE / TODAY_POST_REQUIRED`: 당일 생성에 한 번만 승인을 기록합니다. 작업은 보류 상태이고, projection이 최신으로 게시된 뒤 실제 오늘 화면 POST에서만 기존 작업을 재개/마감합니다. 원래 예산 차단이었다면 `BLOCKED_BY_BUDGET`로 돌아가며 예산 회복만으로 실행하지 않습니다.
+- `RESUME / EXISTING_JOB`: 채점의 고정 입력과 기존 시도를 사용합니다. QUEUED 또는 RETRY_WAIT로 돌리고 기존 예약·Retry-After를 앞당기지 않습니다. CLI는 호출하지 않으며 commit 후 앱 실행기가 처리합니다.
+- `EXPIRE`, `FAIL`, `INVALIDATE`: 각각 과거 미공개 생성 종료, 통신 시도 소진의 최종 미채점, 영구 무효화 결과입니다. 점수를 임의로 0으로 만들거나 완료/최종 실패를 다시 대기로 바꾸지 않습니다.
+- `REBUILD / LATEST_TARGET_REQUIRED`: 오래된 replay를 취소 이력으로 보존하고 최신 source/head의 재계산 필요를 등록합니다. 원래 다음 실행 시각을 보존합니다. 이전 projection은 실제 재계산 게시 전까지 신뢰 대기 상태입니다.
+- `WAIT`: `LATEST_FULL_REQUIRED`, `GENERATION_PLAN_INVALID`, `GRADING_PLAN_INVALID`, `LEARNING_INPUT_INVALID`, `REQUIRES_REVIEW`, `NOT_CONFIGURED`, `BUDGET_UNAVAILABLE` 등의 사유를 해결한 뒤 로컬 명령으로 다시 검사합니다. 미준비 scope와 연결된 작업은 보류하되 다른 준비된 작업은 재개할 수 있습니다. 이후 FULL·월 변경·앱 기동이 개별 보류를 자동 해제하지 않습니다.
+- `KEEP`: 같은 epoch의 승인이나 최신 replay가 이미 기록되어 있습니다. 반복 실행으로 승인 시각·논리 요청·시도·replay 작업을 중복 생성하지 않습니다. 복구 이력이 없으면 작업이 없다고 반환합니다.
+
+**현재 4단계 CLI에는 실제 LLM 제공자/비용 예약이 연결되어 있지 않습니다.** 호출이 필요한 작업은 운영에서 `NOT_CONFIGURED`로 보류합니다. 개발/테스트의 명시적 대역은 내부 서비스 검증에만 주입하며 CLI에 대역 활성화 옵션은 제공하지 않습니다. 과거 생성 종료·호출 없는 생성 마감 승인·replay 등록과 재검증은 사용할 수 있습니다. 실제 유료 호출·미확정 과금/기존 예약의 정산은 5단계에서 연결해야 하며 이 검증을 유료 호출 복구 완료로 표현하지 않습니다. 복원 DB를 실제 서비스로 전환하는 절차도 별도 운영 범위입니다.
 
 ## 4. 개발 환경
 
@@ -900,3 +914,23 @@ bash scripts/check-tests.sh \
 후속 전체 실행은 단위 650개 통과 뒤 통합 단계에서 종료 신호 143으로 중단됐습니다. 테스트 실패 메시지와 완성된 통합 결과 파일이 없어 성공/실패 수를 추정하지 않았습니다(`.local/test-results/pla-test-runtime-8842d99e08a84e418a433ab13700d81c/summary.json`). 해당 테스트 프로젝트·볼륨은 정리됐고 HTTP/DB 복구·백업/복원은 미실행입니다. 실행 세션을 유지하는 PTY로 전체 검증을 다시 수행했습니다.
 
 최종 실행 코드의 `bash scripts/check-runtime.sh`는 종료 코드 0, 총 607.491초입니다. Python 단위 650개·PostgreSQL 통합 1,312개가 실패·오류·skip 없이 통과했습니다. 신규 통합은 조회 API 31개·Chromium 5개이며 기존 퀴즈·인증 브라우저도 포함했습니다. 고정 Node 이미지의 진입 제어 9개·린트/타입/빌드는 집중 검증에서 통과했고 동일 입력의 최종 전체 실행에서는 이미지 캐시를 재사용했습니다. Python 정적/형식·HTTP 기동·DB 중단/재연결·컨테이너 재생성·실제 백업/격리 복원·잘린 복원 실패의 rollback을 통과했으며 테스트 프로젝트·볼륨을 정리했습니다. 결과 파일은 `.local/test-results/pla-test-runtime-340f76db0fa74025ae48539c77fd2503/summary.json`이며 기준 revision `95e55da` 위의 미커밋 변경입니다. 통합 단계는 500.721초(pytest 494.70초), DB 재연결 49.114초, 백업/복원 37.013초입니다. 이 실행 이후에는 문서 설명·검증 기록만 수정했습니다. 실제 Vault·유료 LLM·운영 배포·원격 CI는 실행하지 않았습니다.
+
+### 복원 계획 조회와 명시적 재개 CLI 검증
+
+2026-12-10, [Issue #92](https://github.com/maeng0830/personal-learning-app/issues/92) 범위에서 기존 recovery CLI의 dry-run/TTY 재개와 실제 격리 복원 도구의 후속 명령 안내를 연결했습니다. 신규 migration은 replay에 확인한 head와 이전 작업의 종료 사유를 기록합니다. 작업을 수락했던 snapshot·시도·원래 Retry-After를 보존하며, 생성 승인과 실제 Today POST를 분리합니다. 입력 재현 불가 시에도 보류된 재계산 필요를 기록합니다.
+
+개발 중 첫 집중 검증은 새 단위 테스트의 TTY 모의 설정과 pytest 출력 캡처의 교체 순서 때문에 실패했습니다. 모의 설정을 테스트 본문에서 적용하도록 고쳤고 CLI 단위 19개를 직접 통과했습니다. 이어진 DB 검증에서는 불변 시도 번호를 UPDATE하던 새 테스트 두 개가 제약 위반으로 실패했습니다. 기존 시도는 유지하고 후속 시도를 추가하는 이력으로 보완했습니다. 정적 검사에서 발견한 테스트 import·문자열 길이·호스트 스크립트 Python 3.10 형식 문제도 고쳤습니다. 이 실패 실행을 전체 검증 성공으로 취급하지 않습니다.
+
+`bash scripts/check-tests.sh tests/integration/test_recovery_resume.py tests/integration/test_grading_attempts_storage.py tests/integration/test_learning_projection_storage.py tests/integration/test_learning_replay_storage.py`는 종료 코드 0, 단위 657개·통합 114개를 통과했습니다(`.local/test-results/pla-test-focused-811ce3a5e86c4937bf49c0238456b5f7/summary.json`). 동시 적용·오래된 실행 결과·빈 복원의 재검증·최종 replay 실패의 부활 방지를 추가한 집중 실행은 단위 657개·복원 재개 통합 29개를 종료 코드 0으로 통과했습니다(`.local/test-results/pla-test-focused-8372050d52b741ddbdc97b744dc19f4a/summary.json`). 이후 재현 불가 입력의 보류된 replay 필요 기록과 회귀 1개를 더했으므로 이 집중 결과를 최종 코드 전체 성공으로 대신하지 않습니다.
+
+자동 검증은 가상 Vault와 명시적 ScriptedLearningLlmClient를 사용합니다. 실제 provider·비용 예약/정산·운영 앱/DB 배포·실제 Vault·Windows/WSL 재기동·원격 CI는 실행하지 않습니다. 실제 유료 호출의 복원은 5단계 이후 검증해야 합니다.
+
+첫 전체 실행은 단위 657개 통과 후, 기존 `test_quiz_generation_requests.py`의 이전 revision fixture에서 새 replay 필드를 조회해 실패했습니다. 통합 1,342개 중 1,341개가 통과했고 마이그레이션 이력 보존 1개가 실패했습니다(`.local/test-results/pla-test-runtime-2e847b20a76f4feba6608cdc339e2218/summary.json`, 종료 코드 1, 544.870초). HTTP/DB 복구·실제 백업/격리 복원은 미실행이며 테스트 프로젝트·볼륨은 정리됐습니다. 현재 스키마에서 fixture를 만든 뒤 이전 revision으로 downgrade해 과거 스키마의 데이터를 준비하고, 재업그레이드가 원래 데이터와 새 NULL 필드를 보존하는지 검증하도록 보완했습니다. 같은 방식을 적용한 세 마이그레이션 회귀는 과거 스키마 검사나 metadata 대조를 생략하지 않습니다. 해당 생성 요청 이력 회귀의 집중 재검증은 단위 657개·통합 1개를 종료 코드 0으로 통과했습니다(`.local/test-results/pla-test-focused-55857f48639d481da711566fbc8a363c/summary.json`).
+
+보완 전 두 번째 전체 실행은 종료 코드 0, 총 632.080초로 단위 657개·통합 1,342개와 HTTP/DB 재연결·실제 백업/격리 복원·TTY 재개·잘린 복원 rollback을 통과했습니다(`.local/test-results/pla-test-runtime-6469eab2caa44b1abd343f3f19c3f372/summary.json`). 최종 점검 중 취소된 replay와 게시된 replay의 생성 시각이 같으면 UUID 정렬에서 취소 이력이 먼저 선택될 수 있음을 확인했습니다. 최신 target 선택에서 RECOVERY_SUPERSEDED 이력을 제외하도록 보완했고, 생성 시각 동률과 취소 UUID가 더 큰 조건의 집중 회귀는 단위 657개·통합 1개를 종료 코드 0으로 통과했습니다(`.local/test-results/pla-test-focused-c886ec424d7643909bc502f3c7883d16/summary.json`). 실행 코드가 바뀌었으므로 이 앞선 전체 성공을 최종 결과로 대신하지 않습니다.
+
+최종 실행 코드의 `bash scripts/check-runtime.sh`는 종료 코드 0, 총 647.234초입니다. Python 단위 657개·PostgreSQL 통합 1,343개가 실패·오류·skip 없이 통과했습니다. 신규 CLI 단위 7개·복원 재개 통합 31개와 기존 브라우저/학습 검증을 포함했습니다. Python 정적/형식·호스트 Python 3.10 호환·HTTP 기동·DB 중단/재연결·컨테이너 재생성·실제 백업/격리 복원·TTY 복원 준비/비밀번호 재설정/dry-run/명시적 재개·반복 재개의 무변경·잘린 복원 실패 rollback을 확인했습니다. 프론트엔드의 고정 입력 검증/빌드는 같은 입력의 기존 Docker 캐시를 재사용했습니다. 통합 명령 단계는 531.526초(pytest 525.33초), DB 재연결은 51.182초, 백업/복원은 43.886초입니다. 테스트 프로젝트·볼륨을 정리했으며 결과는 `.local/test-results/pla-test-runtime-414cd9e2052c41df99601d3e0abdadd9/summary.json`입니다. 기준 revision `c68a509` 위 미커밋 코드로 실행했고 이 실행 이후에는 문서 설명·검증 기록만 갱신했습니다. 실제 Vault·유료 LLM/비용 정산·운영 배포·Windows/WSL 재기동·원격 CI는 실행하지 않았습니다.
+
+리뷰 보완에서는 미채점 답변도 학습 이벤트 저장과 같은 계산 입력·단위/Recipe 연결 검증을 먼저 적용하도록 연결했습니다. 미지원 알고리즘/Recipe version과 필수 parameters·기여 가중치·문항 난도 누락은 REQUIRES_REVIEW로 보류합니다. 검증은 NULL 점수를 사용하며 원본 답변·시도·결과·학습 이벤트를 만들거나 덮어쓰지 않습니다. 공통 아키텍처와 지식 가져오기 설계의 재개 미구현 설명도 현재 제공 범위로 갱신했습니다. 집중 검증은 단위 657개·통합 123개를 종료 코드 0으로 통과했습니다(`.local/test-results/pla-test-focused-e3d9e9112594495bbb49199ba1d28043/summary.json`). 기존 이벤트/채점 경로와 신규 보류 회귀 5개를 포함하며, 앞선 전체 결과를 이 리뷰 수정의 최종 전체 검증으로 대신하지 않습니다.
+
+리뷰 반영 후 최종 `bash scripts/check-runtime.sh`는 종료 코드 0, 총 668.136초입니다. 단위 657개·PostgreSQL 통합 1,348개가 실패·오류·skip 없이 통과했습니다. 복원 재개 통합은 신규 입력 보류 5개를 포함한 36개이며, 기존 답변/결과·학습 이벤트·브라우저와 migration 검증도 포함합니다. Python 정적/형식·호스트 Python 3.10 호환·HTTP 기동·DB 중단/재연결·컨테이너 재생성·실제 백업/격리 복원·TTY 재개·반복 재개의 무변경·잘린 복원 rollback을 확인하고 테스트 프로젝트·볼륨을 정리했습니다. 프론트엔드의 고정 입력 검증/빌드는 동일 입력의 기존 캐시를 재사용했습니다. 통합 명령 단계는 554.306초(pytest 548.28초), DB 재연결은 51.173초, 백업/복원은 42.113초입니다. 결과는 `.local/test-results/pla-test-runtime-87d49dee311a4422b1fd406ef0f02ee4/summary.json`이며 기준 revision `c68a509` 위의 미커밋 변경입니다. 이후에는 문서 설명·검증 기록만 갱신했습니다. 실제 Vault·유료 LLM/비용 정산·운영 배포·Windows/WSL 재기동·원격 CI는 실행하지 않았습니다.
