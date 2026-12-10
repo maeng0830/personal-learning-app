@@ -706,6 +706,14 @@ class LearningReplayJob(Base):
             "status <> 'SUCCEEDED' OR target_source_version IS NOT NULL",
             name="learning_replay_jobs_success",
         ),
+        CheckConstraint(
+            "recovery_heads IS NULL OR jsonb_typeof(recovery_heads) = 'array'",
+            name="learning_replay_jobs_heads",
+        ),
+        CheckConstraint(
+            "closed_reason IS NULL OR status = 'CANCELLED'",
+            name="learning_replay_jobs_closed_reason",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
@@ -718,4 +726,6 @@ class LearningReplayJob(Base):
     )
     recovery_epoch: Mapped[UUID | None] = mapped_column(Uuid)
     recovery_previous_status: Mapped[str | None] = mapped_column(Text)
+    recovery_heads: Mapped[list | None] = mapped_column(JSONB(none_as_null=True))
+    closed_reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

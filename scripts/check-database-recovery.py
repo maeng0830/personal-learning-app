@@ -487,6 +487,41 @@ database.engine.dispose()
 """
 
 
+RESUME = """
+import runpy
+import subprocess
+import sys
+from personal_learning_app.db import Database
+from personal_learning_app.settings import Settings
+settings = Settings()
+assert settings.app_env == "test" and settings.postgres_db.startswith("pla_test_")
+database = Database(settings)
+sys.path[:0] = ["tests", "tests/integration"]
+helpers = runpy.run_path("tests/integration/test_knowledge_recovery.py")
+terminal = runpy.run_path("tests/integration/test_admin_cli.py")["run_terminal"]
+command = [sys.executable, "-m", "personal_learning_app.recovery"]
+before = helpers["database_state"](database.engine)
+result = subprocess.run(command + ["resume-jobs", "--dry-run"], capture_output=True, text=True)
+assert result.returncode == 0 and "복구 epoch:" in result.stdout
+assert helpers["database_state"](database.engine) == before
+status, transcript = terminal(
+    ["resume-jobs"], [("RESUME를 입력하세요: ", "RESUME")], command=command)
+assert status == 0 and "복구 계획 적용 완료" in transcript
+after = helpers["database_state"](database.engine)
+assert not after["learning_control"][0]["recovery_required"]
+assert after["learning_control"][0]["projection_rebuild_required"]
+for name in ("responses", "grading_outcomes", "grading_attempts", "generation_requests",
+             "generation_request_slots", "generation_attempts", "learning_events",
+             "learning_unit_states", "recipe_states"):
+    assert after[name] == before[name]
+assert any(row["recovery_approved_at"] for row in after["quiz_generation_jobs"])
+assert len(after["learning_replay_jobs"]) == len(before["learning_replay_jobs"]) + 1
+status, _ = terminal(["resume-jobs"], [("RESUME를 입력하세요: ", "RESUME")], command=command)
+assert status == 0 and helpers["database_state"](database.engine) == after
+database.engine.dispose()
+"""
+
+
 def python_probe(command: list[str], source: str, *, running: bool) -> None:
     arguments = ["exec", "-T", "app"] if running else ["run", "--rm", "--no-deps", "-T", "app"]
     with tempfile.TemporaryFile() as stream:
@@ -592,8 +627,11 @@ def main() -> None:
         python_probe(target, RESYNC, running=False)
         assert request("/api/v1/auth/session") == (200, session)
         python_probe(command, source_prefix + VERIFY, running=True)
+        python_probe(target, RESUME, running=False)
         print(
-            "PASS: knowledge and tokens restored in isolation; TTY preparation blocks scopes, "
+            "PASS: recovery dry-run is read-only; TTY resume preserves history and attempts; "
+            "repeated resume creates no duplicate replay; "
+            "knowledge and tokens restored in isolation; TTY preparation blocks scopes, "
             "revokes restored tokens and preserves history; "
             "TTY reset revokes restored sessions; only fresh FULL resumes a scope "
             "and withdrawn Claim remains ineligible",

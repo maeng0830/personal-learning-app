@@ -356,23 +356,29 @@ def expire_generation(session: Session, job_id: UUID) -> GenerationFinalization:
         now = _now(session)
         if now < daily.deadline_at:
             raise QuizStorageError("GENERATION_NOT_EXPIRED")
-        session.execute(
-            update(QuizGenerationJob)
-            .where(QuizGenerationJob.id == job.id)
-            .values(
-                status="EXPIRED",
-                execution_token=None,
-                lease_expires_at=None,
-            )
+        return _store_expiration(session, daily, job)
+
+
+def _store_expiration(session, daily, job):
+    """검증된 과거 미공개 작업의 마감입니다. 일반 만료와 복원 종료에서 재사용합니다."""
+    session.execute(
+        update(QuizGenerationJob)
+        .where(QuizGenerationJob.id == job.id)
+        .values(
+            status="EXPIRED",
+            recovery_previous_status=None,
+            execution_token=None,
+            lease_expires_at=None,
         )
-        session.execute(
-            update(DailySession)
-            .where(DailySession.id == daily.id)
-            .values(
-                status="ABANDONED",
-                generation_status="EXPIRED",
-                closed_at=daily.deadline_at,
-                closed_reason="GENERATION_EXPIRED",
-            )
+    )
+    session.execute(
+        update(DailySession)
+        .where(DailySession.id == daily.id)
+        .values(
+            status="ABANDONED",
+            generation_status="EXPIRED",
+            closed_at=daily.deadline_at,
+            closed_reason="GENERATION_EXPIRED",
         )
-        return GenerationFinalization(job.id, daily.id, "EXPIRED", (), "GENERATION_EXPIRED")
+    )
+    return GenerationFinalization(job.id, daily.id, "EXPIRED", (), "GENERATION_EXPIRED")

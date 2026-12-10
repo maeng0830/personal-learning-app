@@ -12,10 +12,36 @@ from personal_learning_app.db import Database
 from personal_learning_app.knowledge_models import KnowledgeImportToken, KnowledgeScope
 from personal_learning_app.learning_replay_storage import prepare_replay_restore
 from personal_learning_app.quiz_grading_storage import prepare_grading_restore
-from personal_learning_app.quiz_storage import prepare_generation_restore
+from personal_learning_app.quiz_storage import QuizStorageError, prepare_generation_restore
+from personal_learning_app.recovery_jobs import plan_recovery, resume_recovery
 from personal_learning_app.settings import load_settings
 
-USAGE = "사용법: python -m personal_learning_app.recovery prepare-restore"
+USAGE = "사용법: python -m personal_learning_app.recovery {prepare-restore|resume-jobs [--dry-run]}"
+
+
+def _resume(engine, settings, *, dry_run):
+    plan = plan_recovery(engine, settings)
+    if plan.epoch is None:
+        print("재개할 복원 작업이 없습니다.")
+        return 0
+    print(f"복구 epoch: {plan.epoch}, 전역 보류: {plan.recovery_required}")
+    for decision in plan.decisions:
+        print(
+            f"{decision.kind} {decision.job_id or '-'}: {decision.status or '-'} "
+            f"(이전 {decision.previous_status or '-'}) → {decision.action} / {decision.reason}"
+        )
+    if dry_run:
+        print("읽기 전용 계획입니다. 상태·시도·projection은 변경하지 않았습니다.")
+        return 0
+    print("관리자 비밀번호 재설정을 완료한 복원 대상인지 확인해 주세요.")
+    if input("이 계획을 재검사하고 적용하려면 RESUME를 입력하세요: ") != "RESUME":
+        print("작업 재개를 취소했습니다.")
+        return 1
+    resume_recovery(engine, plan, settings)
+    print(
+        "복구 계획 적용 완료: 개별 보류 사유를 확인해 주세요. 생성은 오늘 화면 POST가 필요합니다."
+    )
+    return 0
 
 
 def prepare_restore(engine: Engine) -> dict[str, int]:
@@ -56,18 +82,22 @@ def main(argv: list[str] | None = None) -> int:
     if arguments in (["--help"], ["-h"]):
         print(USAGE)
         return 0
-    if arguments != ["prepare-restore"]:
+    if arguments not in (["prepare-restore"], ["resume-jobs"], ["resume-jobs", "--dry-run"]):
         print(USAGE, file=sys.stderr)
         return 2
-    if os.geteuid() == 0 or not sys.stdin.isatty() or not sys.stderr.isatty():
+    dry_run = arguments == ["resume-jobs", "--dry-run"]
+    if os.geteuid() == 0 or (not dry_run and (not sys.stdin.isatty() or not sys.stderr.isatty())):
         print("일반 사용자의 대화형 TTY에서 실행해 주세요.", file=sys.stderr)
         return 1
     database = None
     try:
-        database = Database(load_settings())
+        settings = load_settings()
+        database = Database(settings)
         if database.readiness_code() is not None:
             print("DB·스키마를 준비해 주세요. alembic upgrade head가 필요합니다.", file=sys.stderr)
             return 1
+        if arguments[0] == "resume-jobs":
+            return _resume(database.engine, settings, dry_run=dry_run)
         print("웹 앱·작업 실행기가 중지된 복원 대상 DB에서만 실행해 주세요.")
         if (
             input("전체 import 토큰 폐기·scope 차단을 진행하려면 RESTORE를 입력하세요: ")
@@ -85,7 +115,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         print("앱 시작 전 관리자 비밀번호를 재설정하고 필요한 토큰만 새로 발급해 주세요.")
         print("각 scope는 최신 상태를 내보낸 새 revision의 FULL을 가져와야 차단이 해제됩니다.")
-        print("학습 전역 보류는 FULL로 해제되지 않습니다. 작업 재개 명령은 아직 제공하지 않습니다.")
+        print(
+            "학습 전역 보류는 FULL로 해제되지 않습니다. "
+            "resume-jobs --dry-run으로 재개 계획을 확인해 주세요."
+        )
         return 0
     except KeyboardInterrupt:
         print("\n작업을 취소했습니다. 완료 여부를 확인하고 다시 실행해 주세요.", file=sys.stderr)
@@ -93,9 +126,16 @@ def main(argv: list[str] | None = None) -> int:
     except EOFError:
         print("확인을 완료하지 못했습니다. 대화형 TTY에서 다시 실행해 주세요.", file=sys.stderr)
         return 1
+    except QuizStorageError:
+        print(
+            "복구 계획을 적용하지 않았습니다. "
+            "상태가 바뀌었거나 재검사가 필요합니다. 다시 조회해 주세요.",
+            file=sys.stderr,
+        )
+        return 1
     except Exception:
         print(
-            "복원 준비 실패: 앱을 시작하지 말고 DB·스키마를 확인한 뒤 다시 실행해 주세요.",
+            "복구 작업 실패: 앱을 시작하지 말고 DB·스키마를 확인한 뒤 다시 실행해 주세요.",
             file=sys.stderr,
         )
         return 1

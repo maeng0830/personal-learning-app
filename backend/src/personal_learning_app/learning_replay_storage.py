@@ -48,6 +48,17 @@ def _knowledge_heads(session):
     )
 
 
+def _recovery_heads(session):
+    return [
+        dict(
+            vault_id=h.vault_id,
+            scope_key=h.scope_key,
+            import_id=str(h.import_id) if h.import_id else None,
+        )
+        for h in _knowledge_heads(session)
+    ]
+
+
 def _lock_replay(session, job_id):
     control = _lock_control(session)
     job = session.scalar(
@@ -118,6 +129,9 @@ def claim_learning_replay(session: Session, job_id: UUID) -> LearningReplayClaim
                 status="RUNNING",
                 execution_token=claim.execution_token,
                 target_source_version=claim.target_source_version,
+                recovery_heads=_recovery_heads(session)
+                if control.recovery_epoch
+                else job.recovery_heads,
                 lease_expires_at=deadline,
             )
         )
@@ -191,7 +205,7 @@ def _request_learning_replay(session: Session) -> LearningReplayJob | None:
         if active is not None:
             if (
                 active.recovery_epoch != control.recovery_epoch
-                or control.recovery_required != (active.status == "BLOCKED_BY_RECOVERY")
+                or (control.recovery_required and active.status != "BLOCKED_BY_RECOVERY")
                 or (
                     active.target_source_version is not None
                     and active.target_source_version > control.source_version

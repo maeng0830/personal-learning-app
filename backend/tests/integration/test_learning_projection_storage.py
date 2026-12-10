@@ -338,14 +338,22 @@ def test_restore_preserves_projection_as_untrusted_pending_data(projected):
 def test_migration_preserves_history_without_seeding_or_marking_published(
     database_engine, migration_command
 ):
-    subprocess.run(
-        migration_command[:-1] + ["0013_learning_replay"], check=True, capture_output=True
-    )
+    subprocess.run(migration_command, check=True, capture_output=True)
     seed_restore_data(database_engine, include_outcomes=True, include_events=True)
+    subprocess.run(
+        migration_command[:-2] + ["downgrade", "0013_learning_replay"],
+        check=True,
+        capture_output=True,
+    )
     before = database_state(database_engine, reflect=True)
     for _ in range(2):
         subprocess.run(migration_command, check=True, capture_output=True)
-    assert database_state(database_engine) == before | {
+    expected = dict(before)
+    expected["learning_replay_jobs"] = [
+        row | dict(recovery_heads=None, closed_reason=None)
+        for row in before["learning_replay_jobs"]
+    ]
+    assert database_state(database_engine) == expected | {
         name: [] for name in Base.metadata.tables.keys() - before.keys()
     }
     with database_engine.connect() as connection:
