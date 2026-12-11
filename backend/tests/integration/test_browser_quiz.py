@@ -25,19 +25,33 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.fixture
-def quiz_browser(database_settings, migrated_engine, chromium, monkeypatch):
-    p = SimpleNamespace(engine=migrated_engine, grading="GRADED", reject_slot=None)
+def quiz_runtime(database_settings, migrated_engine, monkeypatch):
+    p = SimpleNamespace(
+        engine=migrated_engine,
+        settings=database_settings,
+        grading="GRADED",
+        grading_error=None,
+        reject_slot=None,
+    )
     with Session(p.engine) as session:
         p.now = session_window(session.scalar(select(func.clock_timestamp())))[1] - timedelta(
             hours=12
         )
     # 날짜는 고정하고 경과 시간은 진행시켜 worker의 backoff/lease도 실제처럼 흐르게 합니다.
-    started = monotonic()
+    p.clock_started = monotonic()
 
     def now(_):
-        return p.now + timedelta(seconds=monotonic() - started)
+        return p.now + timedelta(seconds=monotonic() - p.clock_started)
+
+    def set_now(value):
+        # 누적 경과 시간을 상쇄해 지정한 시각부터 다시 진행합니다.
+        p.now = value - timedelta(seconds=monotonic() - p.clock_started)
+
+    p.set_now = set_now
 
     for name in (
+        "recovery_jobs",
+        "quiz_invalidation",
         "quiz_storage",
         "quiz_today",
         "quiz_answers",
@@ -80,7 +94,10 @@ def quiz_browser(database_settings, migrated_engine, chromium, monkeypatch):
             item = generated_item(
                 slot.slot_no,
                 subjective=slot.recipe.format == "SUBJECTIVE",
-                question=f"가상 {slot.slot_no}번 질문입니다. {slot.unit.objective}",
+                question=(
+                    f"{session_window(now(None))[0]} 가상 {slot.slot_no}번 질문입니다. "
+                    f"{slot.unit.objective}"
+                ),
             )
             item["claim_ids"] = [c.claim.claim_id for c in slot.claims]
             if p.reject_slot == "all" or slot.slot_no == p.reject_slot:
@@ -97,15 +114,29 @@ def quiz_browser(database_settings, migrated_engine, chromium, monkeypatch):
             if p.grading == "FAILED"
             else grading_response(uncertain=p.grading == "UNCERTAIN")
         )
-        client._steps.append(ScriptedStep(request.request_id, request.purpose, response=raw))
+        client._steps.append(
+            ScriptedStep(
+                request.request_id,
+                request.purpose,
+                response=raw if p.grading_error is None else None,
+                error=p.grading_error,
+            )
+        )
         return await grade(request)
 
     monkeypatch.setattr(client, "generate_quiz", generate_answer)
     monkeypatch.setattr(client, "grade_subjective", grade_answer)
     p.llm = client
-    with serve_browser_app(
-        database_settings, learning_llm=client, scripted_generation_allowed=True
-    ) as (origin, app):
+    return p
+
+
+@pytest.fixture
+def quiz_browser(quiz_runtime, chromium):
+    p = quiz_runtime
+    with serve_browser_app(p.settings, learning_llm=p.llm, scripted_generation_allowed=True) as (
+        origin,
+        app,
+    ):
         p.origin, p.app = origin, app
         context = chromium.new_context(base_url=origin)
         p.context = context
@@ -126,14 +157,17 @@ def quiz_browser(database_settings, migrated_engine, chromium, monkeypatch):
             context.close()
 
 
-def open_quiz(p):
+def open_quiz(p, *, login=True):
     p.page.goto("/today")
-    browser_login(p.page)
+    if login:
+        browser_login(p.page)
     expect(p.page.get_by_role("link", name="문제 풀기", exact=True)).to_be_visible(timeout=15000)
     p.page.get_by_role("link", name="문제 풀기", exact=True).click()
     expect(p.page.locator("article")).to_have_count(4)
     with Session(p.engine) as session:
-        p.daily_id = session.scalar(select(DailySession.id))
+        p.daily_id = session.scalar(
+            select(DailySession.id).where(DailySession.session_date == session_window(p.now)[0])
+        )
     return p.page
 
 
