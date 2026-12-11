@@ -934,3 +934,31 @@ bash scripts/check-tests.sh \
 리뷰 보완에서는 미채점 답변도 학습 이벤트 저장과 같은 계산 입력·단위/Recipe 연결 검증을 먼저 적용하도록 연결했습니다. 미지원 알고리즘/Recipe version과 필수 parameters·기여 가중치·문항 난도 누락은 REQUIRES_REVIEW로 보류합니다. 검증은 NULL 점수를 사용하며 원본 답변·시도·결과·학습 이벤트를 만들거나 덮어쓰지 않습니다. 공통 아키텍처와 지식 가져오기 설계의 재개 미구현 설명도 현재 제공 범위로 갱신했습니다. 집중 검증은 단위 657개·통합 123개를 종료 코드 0으로 통과했습니다(`.local/test-results/pla-test-focused-e3d9e9112594495bbb49199ba1d28043/summary.json`). 기존 이벤트/채점 경로와 신규 보류 회귀 5개를 포함하며, 앞선 전체 결과를 이 리뷰 수정의 최종 전체 검증으로 대신하지 않습니다.
 
 리뷰 반영 후 최종 `bash scripts/check-runtime.sh`는 종료 코드 0, 총 668.136초입니다. 단위 657개·PostgreSQL 통합 1,348개가 실패·오류·skip 없이 통과했습니다. 복원 재개 통합은 신규 입력 보류 5개를 포함한 36개이며, 기존 답변/결과·학습 이벤트·브라우저와 migration 검증도 포함합니다. Python 정적/형식·호스트 Python 3.10 호환·HTTP 기동·DB 중단/재연결·컨테이너 재생성·실제 백업/격리 복원·TTY 재개·반복 재개의 무변경·잘린 복원 rollback을 확인하고 테스트 프로젝트·볼륨을 정리했습니다. 프론트엔드의 고정 입력 검증/빌드는 동일 입력의 기존 캐시를 재사용했습니다. 통합 명령 단계는 554.306초(pytest 548.28초), DB 재연결은 51.173초, 백업/복원은 42.113초입니다. 결과는 `.local/test-results/pla-test-runtime-87d49dee311a4422b1fd406ef0f02ee4/summary.json`이며 기준 revision `c68a509` 위의 미커밋 변경입니다. 이후에는 문서 설명·검증 기록만 갱신했습니다. 실제 Vault·유료 LLM/비용 정산·운영 배포·Windows/WSL 재기동·원격 CI는 실행하지 않았습니다.
+
+### 전체 학습 루프 통합 검증
+
+2026-12-12, [Issue #94](https://github.com/maeng0830/personal-learning-app/issues/94)의 4-G-2 범위에서 개별 검증을 여러 날짜·실제 앱 종료/재기동·복원 보류/재개·이력/현황 브라우저까지 연결했습니다. 공유 준비 fixture와 서버/브라우저 수명을 분리하고, 가상 질문에는 날짜를 포함했습니다. 테스트 시계는 날짜 제어와 monotonic 경과를 함께 사용합니다. 운영 코드의 API·schema·설정·LLM 기본값은 바꾸지 않았습니다.
+
+새 Chromium 검증 4개는 다음을 확인합니다. 첫날 고확신 오답·정답·주관식 부분 점수와 다음 날 due 우선 선정/Recipe 보정·누적 8개 응답의 게시를 연결합니다. 먼저 수락한 주관식의 TIMEOUT/Retry-After를 기록한 뒤 실제 앱을 종료하고, 다음 날 복원 준비·관리자 비밀번호 재설정·새 FULL·명시적 재개를 거쳐 새 앱/worker에서 같은 요청의 두 번째 채점 시도가 수렴하는지 확인합니다. 늦은 채점 이벤트가 마지막에 등록되어도 원래 접수 순서로 계산하며 Today GET이나 기동이 새 일일 세션을 만들지 않습니다. 자정 전후 검증 철회는 원래 점수를 보존하고 효력만 제외하며, 자정 당시 미제출 여부에 따른 종료 상태를 구분합니다.
+
+실제 `check-database-recovery.py` 검증은 기존 custom dump/격리 restore·TTY 재개에서 끝내지 않고, 원래 예약 시각 이후의 replay 점유/계산/성공 게시까지 확인하도록 확장했습니다. 예약 시각 자체는 바꾸지 않습니다. 복원된 projection 신뢰 대기를 해제하고 원본 DB와 응답/요청/시도/이벤트 이력이 바뀌지 않는지 확인합니다. 전체 검증은 기존 실제 DB 중단/재연결·컨테이너 재생성·잘린 restore rollback도 유지합니다.
+
+첫 집중 실행은 복원 스크립트의 긴 문자열 정적 오류로 종료 코드 1이었으며 DB 검증 성공으로 기록하지 않습니다. 보완 후 새 브라우저 집중 검증은 단위 657개·통합 4개를 종료 코드 0으로 통과했습니다(`.local/test-results/pla-test-focused-74804e4da17644599b9f85578130eddc/summary.json`). 첫 전체 실행에서는 분리한 `quiz_runtime` fixture를 기존 현황 테스트 모듈에도 등록해야 했으나 누락되어 setup 오류가 발생했습니다. 해당 전체 실행은 종료 코드 130으로 중단하고 소유 테스트 프로젝트·볼륨을 정리했습니다(`.local/test-results/pla-test-runtime-b7149a6da70e4799b9374260f02e4940/summary.json`). HTTP/DB 복구와 실제 백업/복원은 미실행이며 전체 통과로 표시하지 않습니다. 누락한 fixture 등록을 보완하고 기존 현황 테스트와 새 루프를 함께 재검증합니다.
+
+자동 검증은 격리 DB·가상 Vault·명시적 ScriptedLearningLlmClient·실제 Chromium을 사용합니다. trace·스크린샷·영상·Cookie 저장 파일을 만들지 않습니다. 실제 Vault·유료 LLM/모델 품질·미확정 비용 정산·운영 배포·Windows/WSL 재기동·원격 CI는 실행하지 않습니다. 이 구분을 유지한 상태에서 5단계의 실제 LLM 실행 계약을 검토합니다.
+
+fixture 등록 보완 후 `bash scripts/check-tests.sh tests/integration/test_browser_learning_overview.py tests/integration/test_browser_learning_loop.py`는 단위 657개·브라우저 통합 9개를 종료 코드 0으로 통과했습니다(`.local/test-results/pla-test-focused-a6562a166bf848f7ac2eef3d32ca12d6/summary.json`). 새 루프 4개와 기존 현황/이력 회귀 5개를 함께 확인했으며 집중 결과를 전체 성공으로 대신하지 않습니다.
+
+최종 `bash scripts/check-runtime.sh`는 종료 코드 0, 총 665.671초입니다. 단위 657개·PostgreSQL 통합 1,352개가 실패·오류·skip 없이 통과했습니다. 신규 전체 루프 Chromium 4개와 기존 브라우저·지식/생성/채점/학습/replay·migration 회귀를 포함합니다. Python 정적/형식·호스트 Python 3.10 호환·HTTP 기동·DB 중단/재연결·컨테이너 재생성·실제 백업/격리 복원·TTY 재개·복원 projection의 성공 게시·원본 DB 보존·잘린 restore rollback을 확인했습니다. 프론트엔드의 동일 입력 검증/빌드는 기존 캐시를 재사용했습니다. 통합 단계는 591.295초(pytest 584.64초), DB 재연결은 8.196초, 백업/복원은 44.447초입니다. 테스트 프로젝트·볼륨은 정리됐으며 결과는 `.local/test-results/pla-test-runtime-54321df74678411b9fef391718d12940/summary.json`입니다. 기준 revision `836296e` 위의 미커밋 변경으로 실행했고 이후에는 문서 설명·검증 기록만 갱신했습니다. 개발/테스트 대역 기반 4단계 검증 완료이며 실제 Vault·유료 LLM/비용 정산·운영 배포·Windows/WSL 재기동·원격 CI의 완료를 뜻하지 않습니다.
+
+리뷰 보완에서는 절대 시각 이동 시 누적 monotonic 경과를 상쇄하도록 변경했습니다. 준비에 2분이 걸린 상황을 실제 대기 없이 모사하고 무효화 원장의 시각이 자정 전후의 의도한 경계에 있는지 확인합니다. Recipe 검증은 전체 응답 수 합계 대신 식별자별 보정값·유효 응답 수를 순수 계산 결과와 비교하고, 다음 날 생성 계획에도 같은 보정값이 저장되는지 확인합니다. 첫 재검증은 Docker 권한 제한으로 빌드 전에 실패했으며, 권한을 허용한 뒤 줄 길이·포맷 검사 실패 두 건을 보완했습니다. 해당 실행들은 통합 검증 성공으로 기록하지 않습니다.
+
+리뷰 반영 후 `bash scripts/check-tests.sh tests/integration/test_browser_quiz.py tests/integration/test_browser_learning_overview.py tests/integration/test_browser_learning_loop.py`는 종료 코드 0, 총 187.831초로 단위 657개·브라우저 통합 29개를 실패·오류·skip 없이 통과했습니다. 기존 퀴즈 20개·현황 5개·새 전체 루프 4개를 함께 확인했습니다. 결과는 `.local/test-results/pla-test-focused-1f4ca925379f4b8b8c95a78a1cf87f38/summary.json`이며 전체 검증 성공을 대신하지 않습니다.
+
+리뷰 반영 후 첫 전체 실행은 단위 657개 통과, 통합 1,351개 통과·1개 실패로 종료 코드 1이었습니다(`.local/test-results/pla-test-runtime-0fdd1ebac054490f8ab294fba574471b/summary.json`). 자정 이후 무효화 테스트의 대기 함수가 여러 테이블을 READ COMMITTED로 순서대로 읽어, 원자적 replay 게시 전후의 이전 projection과 새 control 버전이 한 결과에 섞였습니다. 해당 테스트의 대기 snapshot만 기존 조회 helper에 REPEATABLE READ engine 옵션을 전달하도록 보완했습니다. 운영 게시 로직·시간 제한·검증 조건은 유지합니다. 실패 실행에서는 HTTP/DB 복구와 실제 백업/복원 단계에 진입하지 않았고 소유 테스트 프로젝트·볼륨을 정리했습니다.
+
+일관된 snapshot 보완 후 `bash scripts/check-tests.sh tests/integration/test_browser_learning_loop.py`는 종료 코드 0으로 단위 657개·전체 루프 통합 4개를 통과했습니다. 자정 전후 두 케이스를 포함하며 결과는 `.local/test-results/pla-test-focused-f3b705820e624f2f999faea3accb2d8c/summary.json`입니다. 이후 최종 전체 검증을 다시 실행합니다.
+
+그다음 전체 재실행은 정적/형식·단위 657개 통과 후 통합 실행 중 SIGTERM으로 종료 코드 143이었습니다(`.local/test-results/pla-test-runtime-7dd0f71a631744f0ad0723e50766a770/summary.json`). 통합 보고서는 생성되지 않았으며 HTTP/DB 복구·백업/복원은 미실행입니다. Docker 이벤트에서 정리 과정의 신호 전달과 테스트 컨테이너 제거는 확인했지만 최초 SIGTERM 발신 원인은 확인하지 못했습니다. 전체 성공으로 기록하지 않고 테스트 프로젝트·볼륨을 정리한 뒤 같은 최종 코드로 재실행합니다.
+
+리뷰와 snapshot 보완을 포함한 최종 `bash scripts/check-runtime.sh`는 종료 코드 0, 총 720.576초입니다. 단위 657개·PostgreSQL 통합 1,352개가 실패·오류·skip 없이 통과했습니다. 신규 Chromium 루프 4개와 기존 회귀, Python 정적/형식·호스트 Python 3.10 호환·HTTP 기동·DB 중단/재연결·컨테이너 재생성·실제 백업/격리 복원·TTY 재개·복원 projection 게시·원본 DB 보존·잘린 restore rollback을 확인했습니다. 프론트엔드의 동일 입력 검증/빌드는 기존 캐시를 재사용했습니다. 통합 단계는 616.876초(pytest 610.32초), DB 재연결은 32.724초, 백업/복원은 47.258초입니다. 결과는 `.local/test-results/pla-test-runtime-046c8a2818ef4850821bf51bad1342d3/summary.json`이며 기준 revision `836296e` 위의 최종 미커밋 실행 코드입니다. 이후에는 이 검증 기록만 추가했습니다. 테스트 프로젝트·볼륨은 정리했습니다. 실제 Vault·유료 LLM/비용 정산·운영 배포·Windows/WSL 재기동·원격 CI는 미실행입니다.

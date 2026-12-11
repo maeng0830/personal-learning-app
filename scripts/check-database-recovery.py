@@ -518,6 +518,37 @@ assert any(row["recovery_approved_at"] for row in after["quiz_generation_jobs"])
 assert len(after["learning_replay_jobs"]) == len(before["learning_replay_jobs"]) + 1
 status, _ = terminal(["resume-jobs"], [("RESUME를 입력하세요: ", "RESUME")], command=command)
 assert status == 0 and helpers["database_state"](database.engine) == after
+# 저장된 예약 시각 이후를 모사하되 원장의 backoff 자체는 변경하지 않습니다.
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from personal_learning_app import (
+    learning_replay_input, learning_replay_publication, learning_replay_storage,
+)
+from personal_learning_app.learning_models import LearningReplayJob
+from personal_learning_app.learning_replay_publication import (
+    calculate_learning_replay, publish_learning_replay,
+)
+from personal_learning_app.learning_replay_storage import claim_learning_replay
+with Session(database.engine) as session:
+    job = session.scalar(select(LearningReplayJob).where(LearningReplayJob.status == "QUEUED"))
+    due = job.next_run_at
+for module in (learning_replay_input, learning_replay_publication, learning_replay_storage):
+    module._now = lambda session: due
+with Session(database.engine) as session, session.begin():
+    claim = claim_learning_replay(session, job.id)
+assert claim is not None
+calculation = calculate_learning_replay(database.engine, claim)
+with Session(database.engine) as session, session.begin():
+    publish_learning_replay(session, calculation)
+verified = helpers["database_state"](database.engine)
+assert not verified["learning_control"][0]["projection_rebuild_required"]
+assert verified["learning_control"][0]["published_source_version"] == 3
+assert not verified["learning_unit_states"] and not verified["recipe_states"]
+for name in ("responses", "grading_outcomes", "grading_attempts", "generation_requests",
+             "generation_request_slots", "generation_attempts", "learning_events", "quiz_items"):
+    assert verified[name] == after[name]
+published_job = next(row for row in verified["learning_replay_jobs"] if row["id"] == job.id)
+assert published_job["status"] == "SUCCEEDED"
 database.engine.dispose()
 """
 
@@ -628,9 +659,10 @@ def main() -> None:
         assert request("/api/v1/auth/session") == (200, session)
         python_probe(command, source_prefix + VERIFY, running=True)
         python_probe(target, RESUME, running=False)
+        python_probe(command, source_prefix + VERIFY, running=True)
         print(
             "PASS: recovery dry-run is read-only; TTY resume preserves history and attempts; "
-            "repeated resume creates no duplicate replay; "
+            "repeated resume creates no duplicate replay; restored projection is rebuilt; "
             "knowledge and tokens restored in isolation; TTY preparation blocks scopes, "
             "revokes restored tokens and preserves history; "
             "TTY reset revokes restored sessions; only fresh FULL resumes a scope "

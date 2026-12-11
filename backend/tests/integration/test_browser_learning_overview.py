@@ -10,6 +10,7 @@ from test_browser_auth import PASSWORD, browser_login
 from test_browser_auth import chromium as chromium
 from test_browser_quiz import fill_answer, open_quiz
 from test_browser_quiz import quiz_browser as quiz_browser
+from test_browser_quiz import quiz_runtime as quiz_runtime
 from test_knowledge_recovery import database_state
 from test_knowledge_storage import apply
 
