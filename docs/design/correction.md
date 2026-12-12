@@ -61,7 +61,29 @@
 
 ## 결과 수입과 학습 반영
 
-아래 동작은 6-2 이후 구현 대상입니다. 현재는 승인된 요청의 대기 상태까지 제공합니다.
+[앱의 로컬 명령](../../backend/src/personal_learning_app/review_sync.py)으로 승인 요청을 내보내고 요청별 결과를 읽습니다. [운영 절차](../operations.md#정정-요청-전달과-결과-수입)에 따라 일반 사용자로 실행합니다. 화면과 정정 내용의 학습 편입은 후속 단계입니다.
+
+### 6-2 전달 계약
+
+`export`는 활성 상태로 최신 지식이 준비된 scope 하나를 지정합니다. JSON에는 버전 1, Vault·scope ID, 승인 시각과 요청 ID 순으로 정렬한 `requests`와 재전달을 보류한 `blocked_request_ids`가 들어갑니다. 내보내기는 상태를 변경하지 않습니다. 실행자는 노트별로 요청 순서를 지키며 요청 ID와 patch hash로 기존 처리 기록을 먼저 확인합니다.
+
+- `PENDING_EXECUTION`, `FAILED_RETRYABLE` 중 현재 차단 이슈·원문·Claim 내용이 여전히 일치하는 요청만 보냅니다. 요청마다 `request_id`, `issue_id`, `revision`, `source_id`, `patch_hash`, `patch`, `claims`를 전달합니다. 변경된 자료에 의존하는 요청은 ID만 표시합니다. 이미 적용한 결과가 늦게 도착하면 별도 대조할 수 있습니다.
+- Vault 실행자가 노트 ID를 경로로 해석하고 원문과 기대 hash를 대조합니다. 앱은 해당 노트를 직접 열거나 변경하지 않습니다. 외부 실행자의 중복 적용 방지와 실제 수정은 이 저장소의 자동 테스트로 보장할 수 없습니다.
+
+### 결과 형식과 전이
+
+결과는 파일 하나에 요청 한 건의 상태를 담습니다. 검토 파일과 같은 메타데이터·크기·경로 검증을 사용하며 등록 경로 아래 `results/`에서 읽습니다. 결과 파일마다 독립적인 트랜잭션을 사용합니다. 같은 파일 ID·hash는 현재 요청 상태를 반환합니다. 같은 ID의 다른 내용과 새 파일의 역순·중복 순번은 거부합니다. [합성 결과 예시](../../backend/tests/integration/test_corrections.py)의 `report`에서 실제 필드 구성을 확인할 수 있습니다.
+
+| 필드 | 검증 |
+|---|---|
+| `schema_version`, `manifest_id`, `vault_id`, `scope_id` | 버전 1, 파일 ID, 등록된 Vault와 범위가 일치해야 합니다. |
+| `request_id`, `sequence`, `patch_hash` | 승인된 요청 UUID, 요청 안에서 증가하는 양의 정수 순번, 승인한 수정안의 SHA-256입니다. |
+| `status`, `observed_note_hash` | 실행 직전 확인한 노트 hash가 예상값과 다르면 `FAILED_CONFLICT`만 허용합니다. 일치하면 `APPLYING`, `FAILED_RETRYABLE`, `APPLIED`를 받습니다. |
+| `applied` | `APPLIED`에만 필수입니다. 해당 범위의 `full_id`, `full_hash`, 새 `source_snapshot_id`, 변경 후의 `note_hash`, 원래 대상과 동일한 Claim ID 집합 및 새 내용 hash를 담은 `claims`가 필요합니다. |
+
+`APPLIED`를 받으면 `SYNCING`으로 두고 적용 후 자료를 대조합니다. 결과가 먼저 도착하면 다음 FULL import의 같은 트랜잭션에서, FULL이 먼저 도착하면 결과 수입 트랜잭션에서 확인합니다. 승인 후 반영한 최신 FULL의 ID·파일 hash, 동일한 원본 ID의 더 높은 원문 revision과 변경 hash, 대상 Claim 전체의 내용·새 원문 연결·재검증 revision 증가·유효한 VERIFIED 근거·차단 ID 제거를 확인해야 `COMPLETED`와 `RESOLVED`가 됩니다. 새 FULL의 확인 자료가 필요하면 원문 변경 후 hash를 유지해 더 높은 순번의 적용 결과를 발행합니다. 적용 전 상태로 되돌리지 않습니다.
+
+`FAILED_CONFLICT`는 해당 요청의 최종 상태이며 이슈는 `CONFLICT`입니다. 새 제안을 수입하고 다시 승인해야 합니다. 이미 완료된 요청도 새 결과로 변경할 수 없습니다. 서버에 남은 과거 차단 기록은 이 단계에서 지우지 않습니다. 학습 편입은 별도 승인과 최신 유효성 검사를 거쳐야 합니다.
 
 승인된 요청을 같은 노트에 여러 건 전달할 수 있습니다. 예를 들어 두 요청 모두 원문 hash H1을 기대한다면, 앞 요청 적용 후 현재 hash가 H2로 바뀌었을 때 뒤 요청은 `FAILED_CONFLICT`입니다. 외부 실행자는 매 요청 적용 직전에 검사합니다. 변경을 자동으로 합치거나 H2를 승인한 것으로 간주하지 않습니다.
 

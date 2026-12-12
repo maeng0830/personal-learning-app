@@ -97,12 +97,34 @@ docker compose exec app python -m personal_learning_app.admin reset-password
 
 ### 검토 파일과 승인 요청
 
-[검토함과 정정 연동 설계](design/correction.md)의 관리자 API는 `0022_review_requests` 적용 후 사용할 수 있습니다. 검토 이력을 가진 DB는 이전 버전으로 내릴 수 없으므로 업데이트 전에 백업합니다. 관리 화면과 외부 전달은 아직 제공하지 않습니다.
+[검토함과 정정 연동 설계](design/correction.md)의 관리자 API는 `0022_review_requests` 적용 후 사용할 수 있습니다. 검토 이력을 가진 DB는 이전 버전으로 내릴 수 없으므로 업데이트 전에 백업합니다. 관리 화면은 아직 제공하지 않습니다. 외부 전달은 로컬 명령으로 수행합니다.
 
 1. 등록한 범위의 최신 FULL에 오류 의심 Claim과 차단 이슈 ID를 먼저 반영합니다. 검토 파일은 같은 범위의 `reviews/`에 메타데이터와 함께 게시합니다.
 2. 관리자 세션과 Origin·CSRF 검증을 거쳐 `POST /api/v1/knowledge/review-imports`에 파일의 `manifest_id`만 보냅니다. 기존 import 토큰은 사용할 수 없습니다. `REVIEW_SOURCE_CHANGED`가 발생하면 FULL 반영 상태와 대상 snapshot·내용·차단 ID를 점검한 뒤 다시 요청합니다.
 3. `GET /api/v1/knowledge/issues/{id}`에서 원문·교체 문구·근거·현재 버전을 확인합니다. 승인 시 해당 버전과 두 hash를 제출합니다. 충돌하면 새 제안을 검토합니다. 기존 승인을 보정해 재사용하지 않습니다.
 4. 응답이 유실되면 상세 이력에서 요청 ID를 확인하고 `GET /api/v1/knowledge/corrections/{request_id}`를 조회합니다. `PENDING_EXECUTION`은 원본 변경을 기다리는 상태입니다. 이 단계에서 앱은 노트를 수정하거나 차단을 해제하지 않습니다.
+
+### 정정 요청 전달과 결과 수입
+
+`0023_correction_results`까지 적용한 후 일반 사용자로 실행합니다. 승인한 교체 범위와 원문은 비공개 자료입니다. [전달 계약](design/correction.md#6-2-전달-계약)을 따르며 표준 출력의 JSON을 로그나 저장소에 남기지 않습니다. 예시의 `knowledge`는 등록한 scope 키입니다. 외부 실행자에게 전달할 때만 비공개 임시 파일을 만듭니다.
+
+```bash
+request_file=$(mktemp) && docker compose exec -T app python -m personal_learning_app.review_sync export knowledge > "$request_file"
+```
+
+성공한 명령의 출력만 사용합니다. 사용자가 시작한 Vault 작업에 해당 파일을 전달하고, 처리 후에는 민감한 파일을 정리합니다. 승인 대기 중인 내용을 다시 내보내도 같은 요청 ID를 사용합니다. `blocked_request_ids`는 최신 자료와 일치하지 않는 요청입니다. 원본에 직접 적용하지 말고 대상과 실행 이력을 먼저 확인합니다.
+
+Vault 실행자가 요청별 결과 파일과 메타데이터를 등록한 export의 `results/`에 게시하면 파일 ID를 지정합니다. 예시의 ID는 실제 결과 ID로 바꿉니다.
+
+```bash
+docker compose exec -T app python -m personal_learning_app.review_sync receive knowledge-result-17 knowledge-result-18
+```
+
+입력 순서대로 한 줄에 한 건의 JSON을 출력합니다. `index`는 1부터 시작합니다. 읽기·검증·저장 실패 시 해당 항목에 오류 코드를 표시하고 나머지를 처리한 뒤 종료 코드 1을 반환합니다. 0은 결과 파일 수입에 성공했다는 의미이며, 원문 적용 여부는 각 요청의 `status`로 확인합니다.
+
+- `APPLYING`은 실행 중입니다. `FAILED_RETRYABLE`은 같은 요청을 다시 내보낼 수 있습니다. `FAILED_CONFLICT`는 최신 원문 기준의 새 수정안과 재승인이 필요합니다.
+- `SYNCING`은 적용 후 검증 대기입니다. [결과 형식과 전이](design/correction.md#결과-형식과-전이)에 맞는 최신 FULL을 가져오고 불일치가 계속되면 실행자가 발행한 최신 증빙을 대조합니다. 완료된 요청에는 다른 적용 결과를 덮어쓰지 않습니다.
+- `COMPLETED`는 수정과 검증을 확인한 상태입니다. 학습 편입 승인과 원본 답변, 기존 학습 이력을 바꾸지 않습니다.
 
 ### scope 관리 API
 
@@ -431,12 +453,34 @@ WSL과 Windows PowerShell에서 `/`, `/health/live`, `/health/ready`, `/api/v1/a
 
 ### 검토 파일과 승인 요청
 
-[검토함과 정정 연동 설계](design/correction.md)의 관리자 API는 `0022_review_requests` 적용 후 사용할 수 있습니다. 검토 이력을 가진 DB는 이전 버전으로 내릴 수 없으므로 업데이트 전에 백업합니다. 관리 화면과 외부 전달은 아직 제공하지 않습니다.
+[검토함과 정정 연동 설계](design/correction.md)의 관리자 API는 `0022_review_requests` 적용 후 사용할 수 있습니다. 검토 이력을 가진 DB는 이전 버전으로 내릴 수 없으므로 업데이트 전에 백업합니다. 관리 화면은 아직 제공하지 않습니다. 외부 전달은 로컬 명령으로 수행합니다.
 
 1. 등록한 범위의 최신 FULL에 오류 의심 Claim과 차단 이슈 ID를 먼저 반영합니다. 검토 파일은 같은 범위의 `reviews/`에 메타데이터와 함께 게시합니다.
 2. 관리자 세션과 Origin·CSRF 검증을 거쳐 `POST /api/v1/knowledge/review-imports`에 파일의 `manifest_id`만 보냅니다. 기존 import 토큰은 사용할 수 없습니다. `REVIEW_SOURCE_CHANGED`가 발생하면 FULL 반영 상태와 대상 snapshot·내용·차단 ID를 점검한 뒤 다시 요청합니다.
 3. `GET /api/v1/knowledge/issues/{id}`에서 원문·교체 문구·근거·현재 버전을 확인합니다. 승인 시 해당 버전과 두 hash를 제출합니다. 충돌하면 새 제안을 검토합니다. 기존 승인을 보정해 재사용하지 않습니다.
 4. 응답이 유실되면 상세 이력에서 요청 ID를 확인하고 `GET /api/v1/knowledge/corrections/{request_id}`를 조회합니다. `PENDING_EXECUTION`은 원본 변경을 기다리는 상태입니다. 이 단계에서 앱은 노트를 수정하거나 차단을 해제하지 않습니다.
+
+### 정정 요청 전달과 결과 수입
+
+`0023_correction_results`까지 적용한 후 일반 사용자로 실행합니다. 승인한 교체 범위와 원문은 비공개 자료입니다. [전달 계약](design/correction.md#6-2-전달-계약)을 따르며 표준 출력의 JSON을 로그나 저장소에 남기지 않습니다. 예시의 `knowledge`는 등록한 scope 키입니다. 외부 실행자에게 전달할 때만 비공개 임시 파일을 만듭니다.
+
+```bash
+request_file=$(mktemp) && docker compose exec -T app python -m personal_learning_app.review_sync export knowledge > "$request_file"
+```
+
+성공한 명령의 출력만 사용합니다. 사용자가 시작한 Vault 작업에 해당 파일을 전달하고, 처리 후에는 민감한 파일을 정리합니다. 승인 대기 중인 내용을 다시 내보내도 같은 요청 ID를 사용합니다. `blocked_request_ids`는 최신 자료와 일치하지 않는 요청입니다. 원본에 직접 적용하지 말고 대상과 실행 이력을 먼저 확인합니다.
+
+Vault 실행자가 요청별 결과 파일과 메타데이터를 등록한 export의 `results/`에 게시하면 파일 ID를 지정합니다. 예시의 ID는 실제 결과 ID로 바꿉니다.
+
+```bash
+docker compose exec -T app python -m personal_learning_app.review_sync receive knowledge-result-17 knowledge-result-18
+```
+
+입력 순서대로 한 줄에 한 건의 JSON을 출력합니다. `index`는 1부터 시작합니다. 읽기·검증·저장 실패 시 해당 항목에 오류 코드를 표시하고 나머지를 처리한 뒤 종료 코드 1을 반환합니다. 0은 결과 파일 수입에 성공했다는 의미이며, 원문 적용 여부는 각 요청의 `status`로 확인합니다.
+
+- `APPLYING`은 실행 중입니다. `FAILED_RETRYABLE`은 같은 요청을 다시 내보낼 수 있습니다. `FAILED_CONFLICT`는 최신 원문 기준의 새 수정안과 재승인이 필요합니다.
+- `SYNCING`은 적용 후 검증 대기입니다. [결과 형식과 전이](design/correction.md#결과-형식과-전이)에 맞는 최신 FULL을 가져오고 불일치가 계속되면 실행자가 발행한 최신 증빙을 대조합니다. 완료된 요청에는 다른 적용 결과를 덮어쓰지 않습니다.
+- `COMPLETED`는 수정과 검증을 확인한 상태입니다. 학습 편입 승인과 원본 답변, 기존 학습 이력을 바꾸지 않습니다.
 
 ### scope 관리 API 검증
 
@@ -1093,3 +1137,9 @@ bash scripts/check-tests.sh tests/integration/test_llm_reconciliation.py tests/i
 2026-12-12, [Issue #114](https://github.com/maeng0830/personal-learning-app/issues/114)의 검토용 export와 승인 API를 합성 자료로 검증했습니다. 첫 집중 검증에서 활성 scope의 경로를 직접 바꾸려던 테스트가 기존 계약에 따라 409로 거부됐습니다. 비활성화와 재활성화로 설정 버전을 변경하는 시나리오로 수정한 뒤 단위 752개와 통합 76개가 통과했습니다. 최신 FULL 불일치, 중복 수입, 제안 교체, 보류·이의 제기 이력, 동시 승인·요청 단건 보존과 이력 손실을 일으키는 다운그레이드 거부를 확인했습니다.
 
 최종 `bash scripts/check-runtime.sh`는 716.814초에 종료 코드 0으로 완료했습니다. 단위 752개·통합 1,416개와 HTTP, 앱 재시작 없는 DB 재연결, 백업·격리 복원, 손상된 백업 롤백이 통과했습니다. 결과는 `.local/test-results/pla-test-runtime-8b562e2435df44a98d55cb996b0e89d6/summary.json`에 기록했습니다. 실제 Vault와 원본 수정, 외부 실행 및 재검증은 수행하지 않았습니다.
+
+### 로컬 정정 연동 검증
+
+2026-12-12, [Issue #116](https://github.com/maeng0830/personal-learning-app/issues/116)의 승인 요청 내보내기와 결과 수입을 합성 자료로 확인했습니다. 검토 후 집중 검증에서 단위 752개와 통합 88개가 통과했습니다. 동일 노트의 순차 전달과 hash 충돌, 중복·지연 결과와 부분 실패, 최신 지식 변경 뒤 재전달 차단, 실행 결과와 FULL 도착 순서, 검증·hash 불일치 시 동기화 대기를 확인했습니다.
+
+최종 `bash scripts/check-runtime.sh`는 721.878초에 종료 코드 0으로 완료했습니다. 단위 752개·통합 1,428개와 HTTP, DB 재연결, 백업·격리 복원과 손상된 백업 롤백까지 통과했습니다. 결과는 `.local/test-results/pla-test-runtime-6d5f7edbbdb44e49b2216a1875df88ce/summary.json`에 기록했습니다. 실제 Vault 실행자의 적용·재검증과 사용자 학습 편입은 검증하지 않았습니다.

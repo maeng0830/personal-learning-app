@@ -99,12 +99,14 @@ class Decision(ExportModel):
         return self
 
 
-def read_review(root, mapping, manifest_id):
-    directory = mapping.model_copy(update={"relative_dir": mapping.relative_dir + "/reviews"})
+def read_review_file(root, mapping, manifest_id, model, folder):
+    if folder not in {"reviews", "results"}:
+        raise KnowledgeImportError("INVALID_INPUT")
+    directory = mapping.model_copy(update={"relative_dir": mapping.relative_dir + "/" + folder})
     try:
         raw, meta = read_manifest_files(root, scope=directory, manifest_id=manifest_id)
         metadata, data = decode_manifest(raw, meta, manifest_id)
-        review = ReviewExport.model_validate(data)
+        review = model.model_validate(data)
         if (review.manifest_id, review.vault_id, review.scope_id) != (
             manifest_id,
             mapping.vault_id,
@@ -118,6 +120,10 @@ def read_review(root, mapping, manifest_id):
         raise KnowledgeImportError("EXPORT_INVALID") from None
 
 
+def read_review(root, mapping, manifest_id):
+    return read_review_file(root, mapping, manifest_id, ReviewExport, "reviews")
+
+
 def review_scope(session, key):
     row = session.get(KnowledgeScope, key)
     if row is None:
@@ -129,7 +135,7 @@ def review_scope(session, key):
     return row
 
 
-def _verify(session, scope, review):
+def verify_proposal(session, scope, review):
     # 과거에 차단을 관측한 이력으로 현재 제안을 승인하지 않습니다.
     source = session.get(KnowledgeSourceSnapshot, (scope.vault_id, review.patch.source_snapshot_id))
     if not source or source.data["source_content_hash"] != review.patch.expected_note_hash:
@@ -155,7 +161,7 @@ def import_review(session, mapping: ExportScope, version, review, digest):
     scope = review_scope(session, mapping.scope_key)
     if scope.configuration_version != version:
         raise KnowledgeImportError("CONFIGURATION_CONFLICT")
-    _verify(session, scope, review)
+    verify_proposal(session, scope, review)
     existing = session.scalar(
         select(ReviewProposal).where(ReviewProposal.manifest_id == review.manifest_id)
     )
@@ -225,7 +231,7 @@ def decide(session, issue_id, body):
             or body.expected_note_hash != review.patch.expected_note_hash
         ):
             raise KnowledgeImportError("REVIEW_CONFLICT")
-        _verify(session, scope, review)
+        verify_proposal(session, scope, review)
     issue.version += 1
     issue.status = {"APPROVE": "APPROVED", "DEFER": "DEFERRED", "DISPUTE": "DISPUTED"}[body.action]
     row = ReviewDecision(

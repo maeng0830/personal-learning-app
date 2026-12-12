@@ -552,6 +552,11 @@ def finish_import(
         from personal_learning_app.quiz_invalidation import invalidate_import_items
 
         invalidate_import_items(session, vault_id=row.vault_id, claim_ids=changed_claim_ids)
+        if head is not None:
+            # 최초 FULL 이전에는 승인 가능한 수정안이 없습니다.
+            from personal_learning_app.corrections import confirm_synced
+
+            confirm_synced(session, row)
         if lease_expires_at <= _clock(session):
             raise KnowledgeImportError("IMPORT_REPLACED")
         session.flush()
