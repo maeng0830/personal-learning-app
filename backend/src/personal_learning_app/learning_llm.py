@@ -1,5 +1,7 @@
 """출제·채점의 불변 호출 계약과 구조 검증입니다. 출제 허가·비용 예약은 별도입니다."""
 
+import json
+from hashlib import sha256
 from typing import Annotated, Literal, Protocol, Self, get_args, runtime_checkable
 from uuid import UUID
 
@@ -112,6 +114,17 @@ class LlmRequest(LlmModel):
         if size > MAX_LLM_INPUT_BYTES:
             raise ValueError("LLM input snapshot too large")
         return self
+
+
+def request_hash(request: LlmRequest) -> str:
+    return sha256(
+        json.dumps(
+            request.model_dump(mode="json"),
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
 
 
 class QuizGenerationRequest(LlmRequest):

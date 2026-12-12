@@ -90,6 +90,7 @@ from personal_learning_app.auth import AuthError, PASSWORD_HASH, session_status
 from personal_learning_app.import_auth import require_import_token
 from personal_learning_app.knowledge_eligibility import claim_eligibility
 from personal_learning_app.learning import LearningUnitKey, RecipeKey
+from personal_learning_app.learning_llm import request_hash
 from personal_learning_app.learning_storage import get_learning_unit, get_generation_recipe
 from personal_learning_app.learning_models import (
     GradingAttempt, GradingJob, GradingOutcome, LearningControl, LearningEvent, LearningReplayJob,
@@ -97,7 +98,6 @@ from personal_learning_app.learning_models import (
     GenerationRequest, GenerationRequestSlot, GenerationAttempt,
 )
 from personal_learning_app.quiz_item_storage import get_generation_slots, get_quiz_item
-from personal_learning_app.quiz_generation_requests import _request_hash
 from personal_learning_app.quiz_grading import GradingPlan
 from personal_learning_app.quiz_storage import get_daily_generation
 from personal_learning_app.settings import Settings
@@ -207,7 +207,7 @@ with Session(database.engine) as session, session.begin():
     attempt = session.get(GradingAttempt, UUID(int=10001))
     request = GradingPlan.model_validate_json(json.dumps(grading.input_snapshot)).request
     assert attempt.job_id == grading.id and attempt.request_id == request.request_id
-    assert attempt.input_hash == _request_hash(request) and attempt.attempt_no == 1
+    assert attempt.input_hash == request_hash(request) and attempt.attempt_no == 1
     assert attempt.status == "STARTED" and attempt.execution_token == UUID(int=6008)
     assert attempt.recovery_epoch is attempt.finished_at is attempt.result is None
     assert attempt.error_code is attempt.retry_not_before is attempt.retry_after_seconds is None

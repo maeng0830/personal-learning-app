@@ -22,7 +22,8 @@ def _reject_number(value: str):
     raise ValueError("Non-integer JSON number")
 
 
-def decode_json_object(raw: bytes, limit: int, *, allow_floats: bool = False) -> dict:
+def parse_json_object(raw: bytes, limit: int, *, allow_floats: bool = False) -> dict:
+    """구조만 검사합니다. 문자열 검증까지 필요한 일반 입력은 decode_json_object를 씁니다."""
     if len(raw) > limit:
         raise JsonInputError("INPUT_TOO_LARGE")
     try:
@@ -34,6 +35,13 @@ def decode_json_object(raw: bytes, limit: int, *, allow_floats: bool = False) ->
         )
         if not isinstance(document, dict):
             raise ValueError("JSON object required")
+        return document
+    except ValueError, RecursionError:
+        raise JsonInputError("INVALID_JSON") from None
+
+
+def validate_json_strings(document: dict) -> None:
+    try:
         pending = [document]
         while pending:
             value = pending.pop()
@@ -46,6 +54,11 @@ def decode_json_object(raw: bytes, limit: int, *, allow_floats: bool = False) ->
                 pending.extend(value.values())
             elif isinstance(value, list):
                 pending.extend(value)
-    except ValueError, RecursionError:
+    except ValueError:
         raise JsonInputError("INVALID_JSON") from None
+
+
+def decode_json_object(raw: bytes, limit: int, *, allow_floats: bool = False) -> dict:
+    document = parse_json_object(raw, limit, allow_floats=allow_floats)
+    validate_json_strings(document)
     return document
