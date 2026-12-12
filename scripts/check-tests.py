@@ -189,6 +189,8 @@ class TestRun:
             and "POSTGRES_PASSWORD" not in app["environment"]
             and not app["environment"].get("OPENAI_API_KEY")
             and "OPENAI_API_KEY" not in db["environment"]
+            and not app["environment"].get("OPENAI_EXECUTION_APPROVAL")
+            and "OPENAI_EXECUTION_APPROVAL" not in db["environment"]
             and export["read_only"]
             and Path(export["source"]).resolve()
             == (ROOT / ".local/test-knowledge-export").resolve()
@@ -307,7 +309,8 @@ class TestRun:
                 self.dc("stop", "--timeout", "5", "db")
                 self.check_http(503, "/health/ready")
                 self.check_http(200, "/health/live")
-                self.dc("up", "-d", "--wait", "--wait-timeout", "60", "db")
+                # 통합 테스트 직후 강제 중단된 PostgreSQL의 파일 동기화 시간을 포함합니다.
+                self.dc("up", "-d", "--wait", "--wait-timeout", "120", "db")
                 self.check_http(200, "/health/ready")
                 if self.dc("ps", "-q", "app", capture=True) != before:
                     raise ValueError("App restarted during DB recovery")

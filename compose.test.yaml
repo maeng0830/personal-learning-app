@@ -2,10 +2,13 @@ services:
   app:
     environment:
       OPENAI_API_KEY: ""
+      OPENAI_EXECUTION_APPROVAL: ""
     build:
       target: test
     ports: !override
       - "127.0.0.1:18081:8000"
     restart: "no"
   db:
+    healthcheck:
+      retries: 60
     restart: "no"

@@ -39,6 +39,7 @@ from personal_learning_app.quiz_storage import (
 )
 
 FINAL_GRADING_FAILURES = {
+    "INPUT_COUNT_FAILED",
     "ATTEMPTS_EXHAUSTED",
     "INVALID_OUTPUT",
     "PERMANENT_ERROR",

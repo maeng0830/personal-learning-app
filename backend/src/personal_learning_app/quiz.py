@@ -15,6 +15,7 @@ from personal_learning_app.learning import (
     RecipeKey,
 )
 from personal_learning_app.learning_llm import MAX_LLM_INPUT_BYTES, GenerationSlot
+from personal_learning_app.openai_request import OpenAIExecution
 
 SEOUL = ZoneInfo("Asia/Seoul")
 MAX_GENERATION_PLAN_BYTES = MAX_LLM_INPUT_BYTES
@@ -67,7 +68,8 @@ class SelectionAudit(LearningModel):
 
 class GenerationPlan(LearningModel):
     schema_version: Annotated[int, Field(ge=1, le=1)]
-    execution_backend: Literal["SCRIPTED"]
+    execution_backend: Literal["SCRIPTED", "OPENAI"]
+    execution: OpenAIExecution | None = Field(default=None, exclude_if=lambda value: value is None)
     selected_at: AwareDatetime
     prompt_version: Identifier
     parameters: LearningParameters
@@ -84,6 +86,10 @@ class GenerationPlan(LearningModel):
 
     @model_validator(mode="after")
     def consistent_plan(self) -> Self:
+        if (self.execution_backend == "OPENAI") != (self.execution is not None) or (
+            self.execution and self.execution.policy.purpose != "QUIZ_GENERATION"
+        ):
+            raise ValueError("Mismatched execution policy")
         if (
             len({slot.slot_no for slot in self.slots}) != len(self.slots)
             or len({slot.unit for slot in self.slots}) != len(self.slots)

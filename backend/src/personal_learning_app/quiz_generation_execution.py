@@ -67,7 +67,9 @@ def claim_generation(session: Session, job_id: UUID) -> GenerationExecutionClaim
         return claim
 
 
-def renew_generation(session: Session, claim: GenerationExecutionClaim):
+def renew_generation(
+    session: Session, claim: GenerationExecutionClaim, *, duration=GENERATION_LEASE
+):
     require_transaction(session)
     with session.no_autoflush:
         control, daily, job, _ = _lock_generation(session, claim.job_id)
@@ -75,7 +77,7 @@ def renew_generation(session: Session, claim: GenerationExecutionClaim):
         if daily.generation_status != "RUNNING":
             raise QuizStorageError("SESSION_STATE_CONFLICT")
         previous_deadline = job.lease_expires_at
-        deadline = min(_now(session) + GENERATION_LEASE, daily.deadline_at)
+        deadline = min(_now(session) + duration, daily.deadline_at)
         session.execute(
             update(QuizGenerationJob)
             .where(QuizGenerationJob.id == job.id)

@@ -29,10 +29,9 @@ from personal_learning_app.quiz_generation_requests import (
     register_generation_request,
 )
 from personal_learning_app.quiz_generation_service import (
-    CALL_COMMIT_MARGIN_SECONDS,
-    SCRIPTED_CALL_TIMEOUT_SECONDS,
     _check_current_knowledge,
     _context,
+    generation_window,
 )
 from personal_learning_app.quiz_item_storage import (
     _check_claim_versions,
@@ -176,7 +175,7 @@ def schedule_generation_continuation(
             if last is not None:
                 base = last.finished_at if last.status == "FAILED" else last.started_at
                 due = max(due, base + timedelta(seconds=2**last.attempt_no + random.uniform(0, 1)))
-        window = timedelta(seconds=SCRIPTED_CALL_TIMEOUT_SECONDS + CALL_COMMIT_MARGIN_SECONDS)
+        window = generation_window(plan)
         if result.action != "COMPLETE" and due + window > daily.deadline_at:
             return replace(result, action="DEADLINE", next_run_at=None)
         if result.excluded_slot_nos:

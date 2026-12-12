@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 
-from personal_learning_app.openai_request import OpenAICall
+from personal_learning_app.openai_request import OpenAICall, OpenAIExecution
 from personal_learning_app.openai_response import OpenAIAttempt
 
 MONTHLY_LIMIT = Decimal("10")
@@ -18,9 +18,13 @@ class CostDecision:
 
 
 def maximum_cost(call: OpenAICall) -> Decimal:
+    return reservation_amount(call, call.input_token_bound)
+
+
+def reservation_amount(call: OpenAIExecution, tokens: int) -> Decimal:
     price = call.price
     rate = max(price.input, price.cache_read, price.cache_write_30m)
-    return (call.input_token_bound * rate + call.policy.max_output_tokens * price.output) / MILLION
+    return (tokens * rate + call.policy.max_output_tokens * price.output) / MILLION
 
 
 def assess_cost(call: OpenAICall, attempt: OpenAIAttempt) -> CostDecision:

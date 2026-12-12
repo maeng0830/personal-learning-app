@@ -163,6 +163,7 @@ def create_app(
         conflicts = {
             "NOT_CONFIGURED",
             "BUDGET_UNAVAILABLE",
+            "COST_RECONCILIATION_REQUIRED",
             "NO_ELIGIBLE_UNITS",
             "RECOVERY_REQUIRED",
             "RECOVERY_APPROVAL_REQUIRED",

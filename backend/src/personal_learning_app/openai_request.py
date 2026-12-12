@@ -70,15 +70,20 @@ class OpenAIPolicy(LlmModel):
     timeout_seconds: Annotated[int, Field(ge=1, le=2**31 - 1)]
 
 
-class OpenAICall(LlmModel):
-    """원본 요청과 함께 보존합니다. 재시도 시 동일한 전송 본문을 요구합니다."""
+class OpenAIExecution(LlmModel):
+    """작업 등록 때 고정합니다. 응답 형식과 전송 옵션은 해당 버전으로만 재현합니다."""
 
     policy: OpenAIPolicy
     price: OpenAIPrice
-    request_id: UUID
-    prompt_version: Identifier
     schema_version: Literal["learning-output-v1"]
     adapter_version: Literal["responses-v1"]
+
+
+class OpenAICall(OpenAIExecution):
+    """원본 요청과 함께 보존합니다. 재시도 시 동일한 전송 본문을 요구합니다."""
+
+    request_id: UUID
+    prompt_version: Identifier
     input_hash: Digest
     body_hash: Digest
     input_token_bound: Annotated[int, Field(ge=1, le=MAX_SHORT_INPUT_TOKENS)]

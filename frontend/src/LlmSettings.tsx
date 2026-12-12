@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { useApiQuery } from './useApiQuery'
 import { apiRequest, object, QuizRequestError, required } from './quiz-api'
 
 const path = '/api/v1/llm/policies'
@@ -19,6 +20,43 @@ type Policy = {
 }
 type Settings = { key_available: boolean; models: string[]; policies: Record<Purpose, Policy> }
 type Props = { enabled: boolean; csrf: string; onExpired: () => void }
+
+function parseBudget(value: unknown) {
+  required(object(value) && typeof value.month === 'string' && /^\d{4}-\d{2}$/.test(value.month)
+    && typeof value.execution_approved === 'boolean' && typeof value.reconciliation_required === 'boolean')
+  function amount(raw: unknown) {
+    required(typeof raw === 'string' && /^\d+(\.\d+)?$/.test(raw))
+    return raw.includes('.') ? raw.replace(/0+$/, '').replace(/\.$/, '') : raw
+  }
+  return {
+    month: value.month, limit: amount(value.limit_usd), remaining: amount(value.remaining_usd),
+    settled: amount(value.settled_usd), reserved: amount(value.reserved_usd),
+    approved: value.execution_approved, held: value.reconciliation_required,
+  }
+}
+
+function Budget({ enabled, onExpired }: Props) {
+  const { data, error, refresh } = useApiQuery('/api/v1/llm/budget', parseBudget, enabled, onExpired)
+  return <section aria-labelledby="budget-title">
+    <h2 id="budget-title">이번 달 공용 예산</h2>
+    {error ? <div role="status">예산을 확인할 수 없습니다. <button className="secondary" onClick={refresh}>새로고침</button></div>
+      : !data ? <p role="status">예산 확인 중</p> : <>
+        <p className="help">{data.month} · 서울 기준 · 출제와 채점 합산 (USD)</p>
+        <dl className="budget-values">
+          <div><dt>월 한도</dt><dd>{data.limit}</dd></div>
+          <div><dt>확정·조정</dt><dd>{data.settled}</dd></div>
+          <div><dt>미확정 예약</dt><dd>{data.reserved}</dd></div>
+          <div><dt>남은 예산</dt><dd>{data.remaining}</dd></div>
+        </dl>
+        {data.held && <p className="error-notice">비용 대조가 필요합니다. 복구 절차를 마칠 때까지 새 호출을 보류합니다.</p>}
+        {data.remaining === '0' && <p>남은 예산이 없어 새 호출을 할 수 없습니다.</p>}
+        <p>{data.approved
+          ? '서버에서 외부 전송을 허용했습니다. 두 목적의 설정과 예산을 확인한 후 호출합니다.'
+          : '서버에서 외부 전송을 차단하고 있습니다. 모델 설정은 저장할 수 있습니다.'}</p>
+        <p className="help">토큰 계산과 모델 호출에 같은 검증 자료가 두 번 전송됩니다. 채점에는 제출한 답변도 포함됩니다.</p>
+      </>}
+  </section>
+}
 
 function parsePolicy(value: unknown, purpose: Purpose): Policy {
   required(object(value) && typeof value.status === 'string' && Object.hasOwn(statuses, value.status))
@@ -170,7 +208,7 @@ export default function LlmSettings(props: Props) {
   return <>
     <h1 tabIndex={-1} id="learning-title">LLM 설정</h1>
     <p className="intro">출제와 채점에 사용할 모델을 각각 설정합니다. 저장해도 기존 작업은 바뀌지 않으며 비용이 발생하지 않습니다.</p>
-    <p className="help">현재는 설정만 저장할 수 있습니다. 실제 모델을 이용한 출제와 채점은 아직 제공하지 않습니다.</p>
+    <Budget {...props} />
     {!data && (failed ? <div className="error-notice" role="alert">
       <p>설정을 불러오지 못했습니다.</p>
       <button type="button" className="secondary" onClick={() => { setFailed(false); setAttempt(n => n + 1) }}>다시 시도</button>

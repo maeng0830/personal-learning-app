@@ -29,6 +29,18 @@ from sqlalchemy.orm import Mapped, mapped_column
 from personal_learning_app.knowledge_models import Base
 
 
+class LlmInputCount(Base):
+    __tablename__ = "llm_input_counts"
+    __table_args__ = (
+        CheckConstraint("body_hash ~ '^[0-9a-f]{64}$'", name="llm_count_hash"),
+        CheckConstraint("tokens BETWEEN 1 AND 272000", name="llm_count_range"),
+    )
+
+    request_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    body_hash: Mapped[str] = mapped_column(Text)
+    tokens: Mapped[int | None] = mapped_column(Integer)
+
+
 class LlmPolicy(Base):
     __tablename__ = "llm_policies"
     __table_args__ = (
@@ -520,7 +532,9 @@ class GradingJob(Base):
         CheckConstraint(
             "COALESCE(jsonb_typeof(input_snapshot) = 'object' "
             "AND input_snapshot -> 'schema_version' = '1'::jsonb "
-            "AND input_snapshot -> 'execution_backend' = '\"SCRIPTED\"'::jsonb "
+            "AND (input_snapshot ->> 'execution_backend' IN ('SCRIPTED','UNCONFIGURED') "
+            "OR (input_snapshot ->> 'execution_backend' = 'OPENAI' "
+            "AND jsonb_typeof(input_snapshot -> 'execution') = 'object')) "
             "AND input_snapshot -> 'request' -> 'schema_version' = '1'::jsonb "
             "AND input_snapshot -> 'request' -> 'purpose' = '\"SUBJECTIVE_GRADING\"'::jsonb "
             "AND input_snapshot -> 'request' -> 'response_id' = "

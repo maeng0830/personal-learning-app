@@ -121,6 +121,7 @@ def test_result_directory_rejects_unsafe_existing_parent(runner, unsafe):
         "origin",
         "export",
         "secret",
+        "approval",
         "app_key",
         "db_key",
         "volume",
@@ -147,6 +148,8 @@ def test_unsafe_compose_configuration_never_reaches_build_or_cleanup(
         app["volumes"][0]["source"] = "/private-vault"
     elif unsafe == "secret":
         app["environment"]["POSTGRES_PASSWORD"] = "private-secret"
+    elif unsafe == "approval":
+        app["environment"]["OPENAI_EXECUTION_APPROVAL"] = "private-secret"
     elif unsafe in {"app_key", "db_key"}:
         (app if unsafe == "app_key" else db)["environment"]["OPENAI_API_KEY"] = "private-secret"
     elif unsafe == "volume":
@@ -235,6 +238,8 @@ def test_full_run_keeps_runtime_reconnect_and_actual_backup_checks(runner, monke
     assert result == 0 and run.project.startswith("pla-test-runtime-")
     assert any(c[-3:] == ["alembic", "upgrade", "head"] for c in calls)
     assert any(c[-4:] == ["stop", "--timeout", "5", "db"] for c in calls)
+    waits = [c[-2] for c in calls if "--wait-timeout" in c and c[-1] == "db"]
+    assert waits == ["60", "120"]
     assert any(
         c == ["python3", "scripts/check-database-recovery.py", "--project", run.project]
         for c in calls

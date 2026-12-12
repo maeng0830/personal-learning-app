@@ -155,7 +155,7 @@ def load_learning_candidates(session, now: datetime):
     return candidates, contexts
 
 
-def select_generation_plan(session, now: datetime) -> GenerationPlan | None:
+def select_generation_plan(session, now: datetime, *, execution=None) -> GenerationPlan | None:
     """호출자는 일관된 읽기 또는 지식→control 잠금과 최신 projection을 보장합니다."""
     control = session.get(LearningControl, 1, populate_existing=True)
     if control.recovery_required:
@@ -267,7 +267,8 @@ def select_generation_plan(session, now: datetime) -> GenerationPlan | None:
         return None
     return GenerationPlan(
         schema_version=1,
-        execution_backend="SCRIPTED",
+        execution_backend="OPENAI" if execution else "SCRIPTED",
+        execution=execution,
         selected_at=now,
         prompt_version="quiz-generation-v1",
         parameters=V1_PARAMETERS,
