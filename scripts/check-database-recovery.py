@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -42,8 +43,10 @@ initialize_admin(database.engine, "recovery-test-original-password")
 sys.path[:0] = ["tests", "tests/integration"]
 helpers = runpy.run_path("tests/integration/test_knowledge_recovery.py")
 helpers["seed_restore_data"](database.engine, include_outcomes=True, include_events=True,
-                           include_projection=True, include_generation_requests=True,
+                           include_projection=True, include_costs=True,
                            include_grading_attempts=True)
+from test_operational_recovery import seed_correction, history_digest
+seed_correction(database.engine)
 # 저장만 된 결과를 실제 replay 서비스로 게시한 뒤 백업합니다.
 with Session(database.engine) as session, session.begin():
     job_id = session.execute(text(
@@ -69,19 +72,22 @@ with Session(database.engine) as session, session.begin():
         lease_expires_at=text("clock_timestamp()+interval '2 minutes'"),
         next_run_at=text("clock_timestamp()+interval '10 minutes'"),
     ))
+digest = history_digest(database.engine)
 with database.engine.begin() as connection:
     connection.execute(text(
-        "CREATE TABLE recovery_sentinel (id bigserial PRIMARY KEY, value jsonb, content bytea)"
+        "CREATE TABLE recovery_sentinel "
+        "(id bigserial PRIMARY KEY, value jsonb, content bytea, digest text)"
     ))
     connection.execute(
-        text("INSERT INTO recovery_sentinel(value, content) "
-             "VALUES (CAST(:value AS jsonb), :content)"),
-        {"value": '{"note":"복원 확인"}', "content": bytes.fromhex("00ffab")},
+        text("INSERT INTO recovery_sentinel(value, content, digest) "
+             "VALUES (CAST(:value AS jsonb), :content, :digest)"),
+        {"value": '{"note":"복원 확인"}', "content": bytes.fromhex("00ffab"), "digest": digest},
     )
 database.engine.dispose()
 """
 
 VERIFY = """
+import sys
 import json
 from uuid import UUID
 from sqlalchemy import select, text
@@ -106,8 +112,14 @@ settings = Settings()
 assert settings.app_env == "test" and settings.postgres_db.startswith("pla_test_")
 database = Database(settings)
 assert database.readiness_code() is None
+sys.path[:0] = ["tests", "tests/integration"]
+from test_operational_recovery import history_digest
+digest = history_digest(database.engine)
 with database.engine.connect() as connection:
-    row = connection.execute(text("SELECT value, content FROM recovery_sentinel WHERE id=1")).one()
+    row = connection.execute(text(
+        "SELECT value, content, digest FROM recovery_sentinel WHERE id=1"
+    )).one()
+    assert row.digest == digest
     assert row.value == {"note": "복원 확인"} and row.content == bytes.fromhex("00ffab")
     assert connection.execute(text(
         "SELECT last_value FROM recovery_sentinel_id_seq"
@@ -132,7 +144,7 @@ with Session(database.engine) as session, session.begin():
     job = session.get(QuizGenerationJob, UUID(int=5002))
     assert job.status == "RUNNING" and job.execution_token == UUID(int=5003)
     assert job.lease_expires_at is not None and job.next_run_at > job.created_at
-    assert job.input_snapshot["execution_backend"] == "SCRIPTED"
+    assert job.input_snapshot["execution_backend"] == "OPENAI"
     claim_id = job.input_snapshot["slots"][0]["claims"][0]["claim"]["claim_id"]
     assert claim_id == "claim:demo:ready-only"
     assert job.recovery_epoch is job.recovery_previous_status is job.recovery_approved_at is None
@@ -259,7 +271,7 @@ with Session(database.engine) as session, session.begin():
     if SOURCE_ADVANCED:
         assert "NOT_VERIFIED" in result["reasons"]
     assert session.execute(text("SELECT count(*) FROM knowledge_imports")).scalar_one() == (
-        3 if SOURCE_ADVANCED else 2)
+        5 if SOURCE_ADVANCED else 4)
     assert session.execute(text("SELECT count(*) FROM knowledge_import_tokens")).scalar_one() == 2
 database.engine.dispose()
 """
@@ -317,10 +329,10 @@ assert {row["status"] for row in before["learning_replay_jobs"]} == {"SUCCEEDED"
 command = [sys.executable, "-m", "personal_learning_app.recovery"]
 for _ in range(2):
     status, transcript = terminal(["prepare-restore"],
-        [("RESTORE를 입력하세요: ", "RESTORE"), ("YYYY-MM) > ", "2026-01")], command=command)
+        [("RESTORE를 입력하세요: ", "RESTORE"), ("YYYY-MM) > ", BACKUP_MONTH)], command=command)
     assert status == 0 and "복원 준비 완료" in transcript
     after = helpers["database_state"](database.engine)
-    helpers["assert_prepared_preserves_data"](before, after, backup_month="2026-01")
+    helpers["assert_prepared_preserves_data"](before, after, backup_month=BACKUP_MONTH)
     for original in before["learning_replay_jobs"]:
         restored = next(row for row in after["learning_replay_jobs"] if row["id"] == original["id"])
         if original["status"] == "SUCCEEDED":
@@ -491,6 +503,8 @@ RESUME = """
 import runpy
 import subprocess
 import sys
+from uuid import UUID
+from sqlalchemy import text
 from personal_learning_app.db import Database
 from personal_learning_app.settings import Settings
 settings = Settings()
@@ -503,6 +517,10 @@ command = [sys.executable, "-m", "personal_learning_app.recovery"]
 before = helpers["database_state"](database.engine)
 result = subprocess.run(command + ["resume-jobs", "--dry-run"], capture_output=True, text=True)
 assert result.returncode == 0 and "복구 epoch:" in result.stdout
+costs = subprocess.run(command + ["reconcile-costs", "--dry-run"], capture_output=True, text=True)
+assert costs.returncode == 0 and "복원 비용 확인 필요 True" in costs.stdout
+assert str(before["learning_control"][0]["recovery_epoch"]) in costs.stdout
+assert str(UUID(int=9004)) in costs.stdout
 assert helpers["database_state"](database.engine) == before
 status, transcript = terminal(
     ["resume-jobs"], [("RESUME를 입력하세요: ", "RESUME")], command=command)
@@ -514,7 +532,16 @@ for name in ("responses", "grading_outcomes", "grading_attempts", "generation_re
              "generation_request_slots", "generation_attempts", "learning_events",
              "learning_unit_states", "recipe_states"):
     assert after[name] == before[name]
-assert any(row["recovery_approved_at"] for row in after["quiz_generation_jobs"])
+generation = next(row for row in after["quiz_generation_jobs"] if row["id"] == UUID(int=5002))
+if generation["status"] == "EXPIRED":
+    # 덤프와 재개 사이에 학습일이 바뀌면 기존 작업을 승인하지 않고 마감합니다.
+    daily = next(row for row in after["daily_sessions"] if row["id"] == generation["session_id"])
+    with database.engine.connect() as connection:
+        assert daily["deadline_at"] <= connection.scalar(text("SELECT clock_timestamp()"))
+    assert daily["closed_reason"] == "GENERATION_EXPIRED"
+    assert generation["recovery_approved_at"] is None
+else:
+    assert generation["recovery_approved_at"] is not None
 assert len(after["learning_replay_jobs"]) == len(before["learning_replay_jobs"]) + 1
 status, _ = terminal(["resume-jobs"], [("RESUME를 입력하세요: ", "RESUME")], command=command)
 assert status == 0 and helpers["database_state"](database.engine) == after
@@ -549,6 +576,11 @@ for name in ("responses", "grading_outcomes", "grading_attempts", "generation_re
     assert verified[name] == after[name]
 published_job = next(row for row in verified["learning_replay_jobs"] if row["id"] == job.id)
 assert published_job["status"] == "SUCCEEDED"
+from test_operational_recovery import history_digest, verify_cost_recovery
+verify_cost_recovery(database.engine)
+with database.engine.connect() as connection:
+    saved = connection.scalar(text("SELECT digest FROM recovery_sentinel WHERE id=1"))
+assert saved == history_digest(database.engine)
 database.engine.dispose()
 """
 
@@ -643,7 +675,12 @@ def main() -> None:
             "PASS: container recreation preserves data, session expiry and login limit", flush=True
         )
 
+        recovery.run(command + ["stop", "app"])
+        assert not recovery.run(command + ["ps", "--quiet", "app"], stdout=subprocess.PIPE).stdout
         archive = recovery.backup(env_file, args.project)
+        recovery.run(command + ["up", "-d", "--wait", "--wait-timeout", "60", "app"])
+        assert request("/api/v1/auth/session") == (200, session)
+        print("PASS: app stop, pre-update backup and restart preserve login", flush=True)
         python_probe(command, ADVANCE_SOURCE, running=True)
         source_prefix = prefix + "SOURCE_ADVANCED = True\n"
         python_probe(command, source_prefix + VERIFY, running=True)
@@ -653,7 +690,10 @@ def main() -> None:
         recovery.run(target + ["build", "app"])
         recovery.run(target + ["run", "--rm", "--no-deps", "app", "alembic", "upgrade", "head"])
         python_probe(target, prefix + VERIFY, running=False)
-        python_probe(target, PREPARE, running=False)
+        # 백업 파일명은 UTC, 복구 대조 시작 월은 서울 기준입니다.
+        stamp = datetime.strptime(archive.name.split("-")[0], "%Y%m%dT%H%M%SZ")
+        month = (stamp + timedelta(hours=9)).strftime("%Y-%m")
+        python_probe(target, f"BACKUP_MONTH = {month!r}\n" + PREPARE, running=False)
         python_probe(target, prefix + RESET, running=False)
         python_probe(target, RESYNC, running=False)
         assert request("/api/v1/auth/session") == (200, session)
@@ -663,7 +703,9 @@ def main() -> None:
         print(
             "PASS: recovery dry-run is read-only; TTY resume preserves history and attempts; "
             "repeated resume creates no duplicate replay; restored projection is rebuilt; "
-            "knowledge and tokens restored in isolation; TTY preparation blocks scopes, "
+            "correction history and study approvals preserved; unsettled costs remain blocked "
+            "until separate TTY reconciliation; knowledge and tokens restored in isolation; "
+            "TTY preparation blocks scopes, "
             "revokes restored tokens and preserves history; "
             "TTY reset revokes restored sessions; only fresh FULL resumes a scope "
             "and withdrawn Claim remains ineligible",

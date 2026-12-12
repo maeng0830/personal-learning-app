@@ -9,6 +9,7 @@ import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from learning_llm_helpers import generation_request, slot
+from llm_budget_helpers import policy_and_count, receipt
 from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -28,7 +29,6 @@ from personal_learning_app.learning_models import (
     QuizResponse,
 )
 from personal_learning_app.llm_budget import committed_cost, record_cost, reserve_call
-from personal_learning_app.openai_request import InputCount, OpenAIPolicy, input_count_body
 from personal_learning_app.openai_response import OpenAIAttempt, _usage
 from personal_learning_app.quiz_grading_storage import _new_plan
 from personal_learning_app.quiz_storage import QuizStorageError
@@ -65,20 +65,6 @@ def ledger(migrated_engine, monkeypatch):
 def generation():
     return generation_request(slot(), slot(2, subjective=True), request_id=uuid4()).model_copy(
         update={"prompt_version": "quiz-generation-v1"}
-    )
-
-
-def policy_and_count(request, tokens=8000, output=4000):
-    policy = OpenAIPolicy(
-        model="gpt-6.2-sol",
-        version=1,
-        purpose=request.purpose,
-        max_output_tokens=output,
-        timeout_seconds=60,
-    )
-    body = input_count_body(policy, request)
-    return policy, InputCount.from_response(
-        body, b'{"object":"response.input_tokens","input_tokens":%d}' % tokens
     )
 
 
@@ -119,30 +105,6 @@ def reserve(engine, request, number=1, **options):
         call = reserve_call(session, attempt_id, *policy_and_count(request, **options))
         assert call.request_id == request.request_id
     return attempt_id
-
-
-def receipt(**changes):
-    usage = _usage(
-        dict(
-            input_tokens=6000,
-            output_tokens=1500,
-            input_tokens_details=dict(cached_tokens=1000, cache_write_tokens=2000),
-        )
-    )
-    return OpenAIAttempt(
-        **(
-            dict(
-                usage=usage,
-                model="gpt-6.2-sol",
-                service_tier="default",
-                request_id="req_a",
-                response_id="resp_a",
-                http_status=200,
-                cost_unconfirmed=False,
-            )
-            | changes
-        )
-    )
 
 
 def test_one_reservation_per_batch_retry_and_month_with_late_usage(ledger, monkeypatch):

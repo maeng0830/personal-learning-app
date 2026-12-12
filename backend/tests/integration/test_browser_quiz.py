@@ -302,12 +302,13 @@ def test_uncertain_submission_freezes_input_and_preserves_one_effect(published_q
         expect(retry).to_be_visible()
         expect(card.get_by_role("radio").first).to_be_disabled()
         retry.click()
-        assert attempts[0] == attempts[1]
     expect(card.locator(".answer-result").get_by_text("내 답변", exact=True)).to_be_visible(
         timeout=10000
     )
     assert len(database_state(p.engine)["responses"]) == 1
     assert len(attempts) == (1 if committed else 2)
+    if not committed:
+        assert attempts[0] == attempts[1]
     page.reload()
     expect(
         page.locator("article").first.locator(".answer-result").get_by_text("내 답변", exact=True)

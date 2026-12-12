@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 from knowledge_helpers import SCOPE, assert_error, document, encoded_export, publish
 from learning_llm_helpers import generated_item
+from llm_budget_helpers import budget_policy, policy_and_count, receipt
 from quiz_helpers import generation_plan
 from sqlalchemy import MetaData, event, func, select, text
 from sqlalchemy.orm import Session
@@ -48,6 +49,7 @@ from personal_learning_app.learning_models import (
     LearningEvent,
     LearningReplayJob,
     LearningUnit,
+    LlmInputCount,
     QuizGenerationJob,
     QuizItem,
     QuizItemClaim,
@@ -55,6 +57,8 @@ from personal_learning_app.learning_models import (
     QuizSlot,
 )
 from personal_learning_app.learning_projection_storage import replace_learning_projection
+from personal_learning_app.llm_budget import record_cost, reserve_call
+from personal_learning_app.openai_request import PRICES, OpenAIExecution
 from personal_learning_app.quiz import session_window
 from personal_learning_app.quiz_generation_execution import GenerationExecutionClaim
 from personal_learning_app.quiz_generation_requests import (
@@ -95,6 +99,15 @@ def database_state(engine, *, reflect=False):
         }
 
 
+def reserve_test_cost(session, request, attempt_id):
+    policy, count = policy_and_count(request)
+    session.add(
+        LlmInputCount(request_id=request.request_id, body_hash=count.body_hash, tokens=count.tokens)
+    )
+    session.flush()
+    assert reserve_call(session, attempt_id, policy, count) is not None
+
+
 def seed_restore_data(
     engine,
     *,
@@ -104,8 +117,11 @@ def seed_restore_data(
     include_projection=False,
     include_generation_requests=False,
     include_grading_attempts=False,
+    include_costs=False,
 ):
     """가짜 지식·여러 동기화 상태·폐기 전후 토큰을 실제 백업 검증에서도 재사용합니다."""
+    if include_costs:
+        include_generation_requests = True
     for key in ("knowledge", "disabled", "empty", "broken", "reading"):
         mapping = (
             SCOPE
@@ -193,6 +209,21 @@ def seed_restore_data(
                 }
             )
             plan = plan.model_copy(update={"slots": (first, second)})
+            if include_costs:
+                policy = budget_policy("QUIZ_GENERATION")
+                execution = OpenAIExecution(
+                    policy=policy,
+                    price=PRICES[policy.model],
+                    schema_version="learning-output-v1",
+                    adapter_version="responses-v1",
+                )
+                plan = plan.model_copy(
+                    update={
+                        "execution_backend": "OPENAI",
+                        "execution": execution,
+                        "prompt_version": "quiz-generation-v1",
+                    }
+                )
         day, end = session_window(now)
         session.add_all(
             [
@@ -220,6 +251,9 @@ def seed_restore_data(
             owner = GenerationExecutionClaim(UUID(int=5002), UUID(int=5003), None)
             request = register_generation_request(session, owner, UUID(int=9001), (1,))
             begin_generation_attempt(session, owner, request.request_id, UUID(int=9002))
+            if include_costs:
+                reserve_test_cost(session, request, UUID(int=9002))
+                assert record_cost(session, UUID(int=9002), receipt()).amount is not None
             finish_generation_attempt(
                 session,
                 owner,
@@ -230,8 +264,10 @@ def seed_restore_data(
                     usage=None,
                 ),
             )
-            register_generation_request(session, owner, UUID(int=9003), (2,))
+            second_request = register_generation_request(session, owner, UUID(int=9003), (2,))
             begin_generation_attempt(session, owner, UUID(int=9003), UUID(int=9004))
+            if include_costs:
+                reserve_test_cost(session, second_request, UUID(int=9004))
         stored = store_generated_item(
             session,
             UUID(int=5002),
