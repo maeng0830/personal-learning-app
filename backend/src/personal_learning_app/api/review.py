@@ -3,7 +3,7 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
-from sqlalchemy import select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from personal_learning_app.api.auth import (
@@ -20,7 +20,13 @@ from personal_learning_app.api.knowledge import (
 )
 from personal_learning_app.knowledge import ExportScope
 from personal_learning_app.knowledge_imports import KnowledgeImportError
-from personal_learning_app.knowledge_models import ReviewDecision, ReviewIssue, ReviewProposal
+from personal_learning_app.knowledge_models import (
+    KnowledgeSourceSnapshot,
+    ReviewDecision,
+    ReviewIssue,
+    ReviewProposal,
+)
+from personal_learning_app.learning_models import QuizItemClaim
 from personal_learning_app.review import Decision, decide, import_review, read_review, review_scope
 
 router = APIRouter(prefix="/api/v1/knowledge", dependencies=[Depends(knowledge_auth_boundary)])
@@ -75,12 +81,39 @@ def _decision(row):
 def list_issues(request: Request, database: ReadyDatabase, status: str | None = None) -> dict:
     with Session(database.engine) as session, session.begin():
         require_api_admin(request, session)
-        query = select(ReviewIssue).order_by(ReviewIssue.scope_key, ReviewIssue.issue_id)
+        query = (
+            select(
+                ReviewIssue,
+                func.left(ReviewProposal.data["explanation"].astext, 120),
+                ReviewDecision.request_status,
+            )
+            .join(
+                ReviewProposal,
+                and_(
+                    ReviewProposal.issue_id == ReviewIssue.id,
+                    ReviewProposal.revision == ReviewIssue.revision,
+                ),
+            )
+            .outerjoin(
+                ReviewDecision,
+                and_(
+                    ReviewDecision.issue_id == ReviewIssue.id,
+                    ReviewDecision.revision == ReviewIssue.revision,
+                    ReviewDecision.action == "APPROVE",
+                ),
+            )
+            .order_by(ReviewIssue.scope_key, ReviewIssue.issue_id)
+        )
         if status is not None:
             if status not in {"OPEN", "DEFERRED", "DISPUTED", "APPROVED", "CONFLICT", "RESOLVED"}:
                 raise KnowledgeImportError("INVALID_INPUT")
             query = query.where(ReviewIssue.status == status)
-        return {"issues": [_summary(issue) for issue in session.scalars(query)]}
+        return {
+            "issues": [
+                _summary(issue) | {"preview": preview, "request_status": request_status}
+                for issue, preview, request_status in session.execute(query)
+            ]
+        }
 
 
 @router.get("/issues/{issue_id}")
@@ -92,12 +125,23 @@ def get_issue(issue_id: UUID, request: Request, database: ReadyDatabase) -> dict
         if issue is None:
             raise KnowledgeImportError("REVIEW_NOT_FOUND")
         proposal = session.get(ReviewProposal, (issue.id, issue.revision))
+        source = session.get(
+            KnowledgeSourceSnapshot, (issue.vault_id, proposal.data["patch"]["source_snapshot_id"])
+        )
+        related = session.scalar(
+            select(func.count(QuizItemClaim.item_id.distinct())).where(
+                QuizItemClaim.vault_id == issue.vault_id,
+                QuizItemClaim.claim_id.in_(proposal.data["claims"].keys()),
+            )
+        )
         history = session.scalars(
             select(ReviewDecision)
             .where(ReviewDecision.issue_id == issue_id)
             .order_by(ReviewDecision.version)
         )
         return _summary(issue) | {
+            "source_id": source.data["source_id"],
+            "related_item_count": related,
             "proposal": proposal.data,
             "patch_hash": proposal.patch_hash,
             "decisions": [_decision(d) for d in history],

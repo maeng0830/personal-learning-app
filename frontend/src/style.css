@@ -97,3 +97,14 @@ summary { cursor: pointer; font-weight: 650; }
 .policy-fields input, .policy-fields select { margin-top: 8px; font-weight: 400; }
 .policy-fields small { display: block; margin-top: 6px; font-weight: 400; color: #52635d; }
 @media (max-width: 760px) { .policy-fields { grid-template-columns: 1fr; } }
+
+.review-import { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.review-import button { margin: 0; }
+.review-row { margin-top: 20px; border-top: 1px solid #dedfd3; padding-top: 18px; }
+.review-row h3 { margin: 8px 0; font-size: 1.1rem; line-height: 1.6; }
+.review-row small { color: #52635d; }
+.review-patch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 20px 0; }
+.review-patch > div { padding: 16px; border-radius: 8px; background: #faeee6; color: #8c4026; }
+.review-patch > div + div { background: #e9f2ea; color: #255d4d; }
+.review-patch p { white-space: break-spaces; color: #183b34; }
+@media (max-width: 600px) { .review-patch { grid-template-columns: minmax(0, 1fr); } }

@@ -39,9 +39,17 @@
 | 요청 | 동작 |
 |---|---|
 | `POST /review-imports` | 본문은 `{"manifest_id":"knowledge-review-17"}`입니다. 최초 저장 201, 같은 파일 재수입 200입니다. 현재 지식이 일치하지 않으면 409 `REVIEW_SOURCE_CHANGED`입니다. |
-| `GET /issues`, `GET /issues/{id}` | 목록은 선택적 `status` 필터를 받습니다. 상세는 최신 제안과 hash, 결정 이력을 제공합니다. |
+| `GET /issues`, `GET /issues/{id}` | 목록은 선택적 `status` 필터를 받고 수정 이유 앞 120자와 해당 수정안의 요청 상태를 제공합니다. 상세는 최신 제안과 hash, 원본 ID, 연결된 문항 수와 결정 이력을 제공합니다. |
 | `POST /issues/{id}/decisions` | `expected_version`과 `action`이 필요합니다. `DISPUTE`에는 `reason`, `APPROVE`에는 `revision`, `patch_hash`, `expected_note_hash`를 함께 보냅니다. 현재 값과 다르면 409입니다. |
 | `GET /corrections/{request_id}` | 승인한 revision의 교체 범위와 hash, 적용 대기 상태를 조회합니다. |
+
+### 검토함 화면
+
+`/knowledge/issues`에서 검토 파일 ID로 자료를 가져오면 해당 이슈의 최신 수정안이 열립니다. 같은 파일을 다시 가져와도 기존 제안을 덮어쓰지 않습니다. 목록은 검토 상태로 거를 수 있습니다. 과거 요청에 충돌 이력이 있어도 목록은 현재 수정안의 요청만 표시합니다.
+
+`/knowledge/issues/{id}`에서 수정 이유·조건·근거와 원문·교체 문구를 확인합니다. 연결 문항 수는 같은 Vault에서 해당 Claim 중 하나 이상을 참조한 문항을 과거 버전까지 포함해 한 번씩 셉니다. 무효화된 문항 수와는 구분합니다. 원문과 근거는 HTML로 해석하지 않습니다.
+
+화면을 보는 중에는 상태를 주기적으로 조회합니다. 조회에 실패하면 결정을 잠그고, 다른 탭에서 수정안이나 검토 상태를 바꾸면 이전 확인을 재사용하지 않습니다. 승인 전에 원문과 범위를 확인하고, 이의를 제기할 때는 사유를 입력합니다. 결정 요청은 자동 재전송하지 않습니다.
 
 ## 결정과 요청
 
@@ -61,7 +69,7 @@
 
 ## 결과 수입과 학습 반영
 
-[앱의 로컬 명령](../../backend/src/personal_learning_app/review_sync.py)으로 승인 요청을 내보내고 요청별 결과를 읽습니다. [운영 절차](../operations.md#정정-요청-전달과-결과-수입)에 따라 일반 사용자로 실행합니다. 화면과 정정 내용의 학습 편입은 후속 단계입니다.
+[앱의 로컬 명령](../../backend/src/personal_learning_app/review_sync.py)으로 승인 요청을 내보내고 요청별 결과를 읽습니다. [운영 절차](../operations.md#정정-요청-전달과-결과-수입)에 따라 일반 사용자로 실행합니다. 정정 내용의 학습 편입은 후속 단계입니다.
 
 ### 6-2 전달 계약
 

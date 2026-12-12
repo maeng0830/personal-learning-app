@@ -255,6 +255,8 @@ def create_app(
     @app.get("/today", include_in_schema=False)
     @app.get("/history", include_in_schema=False)
     @app.get("/learning", include_in_schema=False)
+    @app.get("/knowledge/issues", include_in_schema=False)
+    @app.get("/knowledge/issues/{issue_id:uuid}", include_in_schema=False)
     @app.get("/settings/llm", include_in_schema=False)
     @app.get("/quiz/{session_id:uuid}", include_in_schema=False)
     @app.get("/quiz/{session_id:uuid}/result", include_in_schema=False)
