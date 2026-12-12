@@ -165,7 +165,22 @@ def test_restore_guidance_orders_migration_preparation_and_password_reset(
     assert output.index("alembic upgrade head") < output.index("recovery prepare-restore")
     assert output.index("recovery prepare-restore") < output.index("admin reset-password")
     assert output.index("admin reset-password") < output.index("recovery resume-jobs --dry-run")
-    assert any(line.endswith("recovery resume-jobs") for line in output.splitlines())
+    assert [
+        line.split("personal_learning_app.recovery ")[1]
+        for line in output.splitlines()
+        if "personal_learning_app.recovery " in line
+    ] == [
+        "prepare-restore",
+        "resume-jobs --dry-run",
+        "reconcile-costs --dry-run",
+        "resume-jobs --dry-run",
+        "resume-jobs",
+        "reconcile-costs --dry-run",
+        "reconcile-costs",
+    ]
+    assert output.index("복원 점검만") < output.index("resume-jobs --dry-run")
+    assert output.index("reconcile-costs --dry-run") < output.index("실제 복구에서만")
+    assert output.rindex("reconcile-costs") < output.index("down --volumes")
     commands = [line for line in output.splitlines() if line.startswith("docker compose")]
     assert all("-p pla-restore-example" in line for line in commands)
     assert not any(" up " in line or " -T " in line for line in commands)

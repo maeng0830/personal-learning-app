@@ -137,7 +137,7 @@ def main() -> int:
             project = restore(env_file, args.archive)
             command = compose(env_file, project)
             print("DB 복원 완료. 웹 앱은 시작하지 않았습니다.")
-            print("다음 명령을 일반 사용자 터미널에서 순서대로 실행해 주세요:")
+            print("일반 사용자 터미널에서 격리 DB의 복원 준비와 관리자 설정을 마치세요.")
             print(shlex.join(command + ["build", "app"]))
             print(
                 shlex.join(
@@ -176,10 +176,7 @@ def main() -> int:
             )
             print("관리자가 없는 백업이면 reset-password 대신 init을 실행해 주세요.")
             print("복원 준비·재설정 실패 시 앱을 시작하지 말고 원인을 해결한 뒤 다시 실행하세요.")
-            print("필요한 import 토큰만 새 파일로 재발급하고 과거 토큰 파일은 사용하지 마세요.")
-            print("각 scope는 현재 상태를 내보낸 새 revision의 FULL 반영 후에만 출제 가능합니다.")
-            print("비밀번호 재설정·필요한 FULL 반영 후 계획을 확인하고 작업을 재개하세요:")
-            resume_command = command + [
+            recovery_command = command + [
                 "run",
                 "--rm",
                 "--no-deps",
@@ -187,12 +184,22 @@ def main() -> int:
                 "python",
                 "-m",
                 "personal_learning_app.recovery",
-                "resume-jobs",
             ]
-            print(shlex.join(resume_command + ["--dry-run"]))
-            print(shlex.join(resume_command))
+            resume_preview = shlex.join(recovery_command + ["resume-jobs", "--dry-run"])
+            cost_preview = shlex.join(recovery_command + ["reconcile-costs", "--dry-run"])
+            print("복원 점검만 할 때는 아래 두 조회에서 멈추세요.")
+            print(resume_preview)
+            print(cost_preview)
+            print("실제 복구에서만 필요한 import 토큰을 새 파일로 재발급하세요.")
+            print("필요한 scope에 최신 상태의 새 revision FULL을 반영하고 재개 계획을 확인하세요.")
+            print(resume_preview)
+            print(shlex.join(recovery_command + ["resume-jobs"]))
+            print("작업 재개 후에도 비용 확인 전에는 새 유료 예약이 차단됩니다.")
+            print(cost_preview)
+            print("전용 증빙을 확인한 경우에만 비용을 승인하세요.")
+            print(shlex.join(recovery_command + ["reconcile-costs"]))
             print("격리 DB를 운영에 합치지 않습니다.")
-            print("격리 복원 검증을 마치고 해당 격리 DB를 삭제할 때만 실행해 주세요:")
+            print("아래 명령은 격리 DB를 삭제합니다. 복구에 사용할 DB에서는 실행하지 마세요.")
             print(shlex.join(command + ["down", "--volumes", "--remove-orphans"]))
         return 0
     except (OSError, ValueError, subprocess.SubprocessError):
