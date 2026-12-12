@@ -262,7 +262,7 @@ npm run dev
 
 ## 5. 로컬 검증과 CI
 
-개발 중에는 명시한 통합 테스트와 전체 정적/형식·단위 검증을 실행할 수 있습니다. 대상은 `backend/` 기준의 `tests/integration/` 아래 파일 또는 pytest node ID입니다. 둘 이상의 대상을 공백으로 구분할 수 있으며, 대괄호 등이 포함된 node ID는 셸에서 인용합니다.
+구현 중과 로컬 리뷰 전에는 집중 명령으로 명시한 통합 테스트와 전체 정적/형식·단위 검증을 실행합니다. 대상은 `backend/` 기준의 `tests/integration/` 아래 파일 또는 pytest node ID입니다. 둘 이상의 대상을 공백으로 구분할 수 있으며, 대괄호 등이 포함된 node ID는 셸에서 인용합니다.
 
 ```bash
 bash scripts/check-tests.sh tests/integration/test_learning_replay_storage.py
@@ -271,7 +271,7 @@ bash scripts/check-tests.sh 'tests/integration/test_learning_replay_storage.py::
 
 집중 명령도 현재 작업 트리로 테스트 이미지를 빌드합니다. 대상 파일의 경로를 검사하고 이미지 안에서 선택 대상을 수집한 뒤 정적/형식 검사·전체 단위 테스트·선택한 통합 테스트를 실행합니다. 잘못된 경로·빈 선택·존재하지 않는 node ID는 실패이며 DB 시작 전에 중단합니다. 임의 pytest 옵션이나 변경 파일 기반 자동 선택은 제공하지 않습니다. 집중 성공은 HTTP/DB 중단·복구·백업/복원을 포함한 전체 성공이 아닙니다.
 
-PR 제출 전 최종 실행 코드와 CI에서는 다음 전체 명령을 사용합니다.
+리뷰 수정사항은 관련 집중 검증으로 확인합니다. [로컬 검증과 커밋 절차](development-workflow.md#3-로컬-검증과-커밋)에 따라 PR 제출용 변경이 확정되면 다음 전체 명령을 실행합니다. 동일한 실행 입력으로 이미 통과했다면 로컬에서 반복하지 않습니다. PR과 `main` push의 CI에서도 이 전체 명령을 실행합니다.
 
 ```bash
 bash scripts/check-runtime.sh
