@@ -360,6 +360,7 @@ def test_migration_preserves_old_attempts_without_reserving(database_engine, mig
     subprocess.run(migration_command, check=True, capture_output=True)
     assert database_state(database_engine) == before | {
         "correction_results": [],
+        "correction_study_approvals": [],
         "review_issues": [],
         "review_proposals": [],
         "review_decisions": [],

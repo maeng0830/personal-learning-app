@@ -53,6 +53,16 @@ function decision(row: unknown) {
   return { version, revision: rev, action, reason, decided_at, request_status, request_id }
 }
 
+function parseEvidence(evidence: unknown) {
+  required(Array.isArray(evidence))
+  return evidence.map((entry: unknown) => {
+    required(object(entry))
+    const { reference, excerpt, kind } = entry
+    required(typeof reference === 'string' && typeof excerpt === 'string' && typeof kind === 'string')
+    return { reference, excerpt, kind }
+  })
+}
+
 export function parseIssue(value: unknown) {
   required(object(value))
   if (!revision(value.version) || !revision(value.revision)) {
@@ -71,12 +81,7 @@ export function parseIssue(value: unknown) {
   required(typeof source_snapshot_id === 'string' && digest(expected_note_hash)
     && typeof start_byte === 'number' && Number.isSafeInteger(start_byte) && start_byte >= 0
     && typeof before === 'string' && typeof after === 'string')
-  const sources = evidence.map((entry: unknown) => {
-    required(object(entry))
-    const { reference, excerpt, kind } = entry
-    required(typeof reference === 'string' && typeof excerpt === 'string' && typeof kind === 'string')
-    return { reference, excerpt, kind }
-  })
+  const sources = parseEvidence(evidence)
   required(Array.isArray(value.decisions))
   const decisions = value.decisions.map(decision)
   const request = decisions.find(row => row.revision === issue.revision && row.action === 'APPROVE')
@@ -103,4 +108,32 @@ export async function decide(csrf: string, issue: Issue, action: Action, reason:
   const result = await post('/issues/' + issue.id + '/decisions', csrf,
     { expected_version: issue.version, action, ...details })
   required(object(result) && result.id === issue.id && result.version === issue.version + 1)
+}
+
+function content(value: unknown) {
+  required(object(value))
+  const { content_hash, concept_id, statement, qualifiers } = value
+  required(digest(content_hash) && typeof concept_id === 'string' && typeof statement === 'string' && object(qualifiers))
+  const { technology, version_scope, context } = qualifiers
+  required(typeof technology === 'string' && typeof version_scope === 'string' && typeof context === 'string')
+  return { content_hash, concept_id, statement, technology, version_scope, context }
+}
+export function parseStudy(value: unknown) {
+  required(object(value))
+  const { issue_version, import_id, claim_id, approved, reasons, other_blocks } = value
+  required(revision(issue_version) && uuid(import_id) && typeof claim_id === 'string'
+    && typeof approved === 'boolean' && typeof other_blocks === 'boolean'
+    && Array.isArray(reasons) && reasons.every(reason => typeof reason === 'string'))
+  const evidence = parseEvidence(value.evidence)
+  required(reasons.length > 0 || evidence.length > 0)
+  return { issue_version, import_id, claim_id, approved, other_blocks, reasons: reasons as string[],
+    confirmed: content(value.confirmed), current: content(value.current), evidence }
+}
+export type Study = ReturnType<typeof parseStudy>
+export async function approveStudy(path: string, csrf: string, study: Study) {
+  const result = await post(path, csrf, {
+    expected_version: study.issue_version, import_id: study.import_id,
+    content_hash: study.current.content_hash, confirmed: true,
+  })
+  required(object(result) && result.approved === true)
 }

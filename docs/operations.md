@@ -126,6 +126,15 @@ docker compose exec -T app python -m personal_learning_app.review_sync receive k
 - `SYNCING`은 적용 후 검증 대기입니다. [결과 형식과 전이](design/correction.md#결과-형식과-전이)에 맞는 최신 FULL을 가져오고 불일치가 계속되면 실행자가 발행한 최신 증빙을 대조합니다. 완료된 요청에는 다른 적용 결과를 덮어쓰지 않습니다.
 - `COMPLETED`는 수정과 검증을 확인한 상태입니다. 학습 편입 승인과 원본 답변, 기존 학습 이력을 바꾸지 않습니다.
 
+### 정정된 Claim의 학습 승인
+
+`0024_correction_study` 적용 전 DB를 백업합니다. 학습 승인 이력을 저장한 뒤에는 이력을 버리는 다운그레이드를 거절합니다.
+
+1. **검토함**에서 정정 확인이 끝난 이슈를 열고 **정정 내용 학습**에서 Claim 하나를 선택합니다.
+2. 수정 이유와 현재 내용·적용 조건·근거를 읽습니다. 정정 당시와 내용이 다르면 두 버전을 비교합니다. 동기화 중이거나 최신 검증이 유효하지 않다면 먼저 원인을 확인합니다.
+3. 확인란을 선택하고 **학습 범위에 추가**를 누릅니다. 다른 Claim은 자동으로 승인되지 않습니다. 다른 이슈의 차단이 남아 있으면 해당 이슈도 따로 확인합니다.
+4. 검토 중 새 FULL이 들어왔다면 최신 내용을 확인한 뒤 다시 결정합니다. 통신 오류가 나면 상세 화면에서 승인 여부부터 확인합니다. 같은 내용의 학습 승인을 반복해도 점수나 학습 이벤트가 추가되지 않습니다.
+
 ### scope 관리 API
 
 현재 코드의 scope 관리 API는 `GET/POST /api/v1/knowledge/scopes`, `PATCH /api/v1/knowledge/scopes/{scope_key}`입니다. [요청·응답 계약](design/knowledge-sync.md)에 따라 관리자 세션으로 호출하며 변경 요청에는 정확한 Origin·CSRF 헤더와 JSON이 필요합니다. 관리 UI는 아직 제공하지 않습니다. Cookie·CSRF·Authorization을 명령행·로그·공유 자료에 넣지 않습니다.
@@ -146,7 +155,7 @@ docker compose exec -T app python -m personal_learning_app.review_sync receive k
 
 `eligible`과 순서가 고정된 `reasons`, 판정 DB 시각·head/Claim import ID·내용 hash·검증 revision만 반환합니다. 원문·근거 본문·출처 경로·인증 정보는 반환하지 않습니다. 파일 읽기·import·점유 회수·세션 갱신·퀴즈 생성·유료 호출을 수행하지 않습니다. 조회 직후에도 새 import나 만료로 결과가 바뀔 수 있으며 허용 결과를 장기 캐시하지 않습니다. 정확한 필드·오류·판정 조건은 [출제 게이트 계약](design/knowledge-sync.md#7-현재-출제-게이트)을 따릅니다.
 
-USER_AUTHORED라도 현재 학습 hash·유효한 출처·검증·목표·동기화 상태·차단 조건을 모두 충족해야 허용합니다. USER_APPROVED는 6단계의 앱 승인 기록 도입 전까지 APPROVAL_REQUIRED로 보류합니다. 이 API는 검토용 판정이며 실제 문항 생성/사용 시 모든 핵심 Claim을 다시 검사하는 연결은 4단계에서 구현합니다.
+USER_AUTHORED라도 현재 학습 hash·유효한 출처·검증·목표·동기화 상태·차단 조건을 모두 충족해야 허용합니다. USER_APPROVED는 유효한 앱 승인 기록이 없으면 APPROVAL_REQUIRED로 보류합니다. 문항 생성과 사용 시 모든 핵심 Claim을 다시 검사합니다.
 
 ### import 전용 토큰의 로컬 관리
 
@@ -1116,3 +1125,9 @@ bash scripts/check-tests.sh tests/integration/test_llm_reconciliation.py tests/i
 ### 검토함 화면 검증
 
 2026-12-12, [Issue #119](https://github.com/maeng0830/personal-learning-app/issues/119)의 검토함을 격리 PostgreSQL과 Chromium에서 확인했습니다. 최초 빌드에서 결정 이력의 요청 상태 타입 오류를 수정했습니다. 최종 집중 검증에서 정적 검사·빌드, 단위 752개와 관련 통합 29개가 통과했습니다. 375px 화면, 두 탭 간 수정안 변경, 재확인, 보류·이의 제기, 승인 후 실행 대기부터 새 FULL 대조까지의 상태와 출제 요청이 없음을 확인했습니다. 실제 Vault·LLM은 사용하지 않았습니다. 로컬 전체 검증 대상에 해당하지 않아 전체 검증은 PR CI에서 확인합니다.
+
+### 정정 후 학습 승인 검증
+
+2026-12-12, [Issue #121](https://github.com/maeng0830/personal-learning-app/issues/121)의 Claim별 학습 승인과 기존 출제·무효화 경로를 검증했습니다. 첫 집중 검증에서 복제한 근거 ID와 이전 스키마의 첫 지식 가져오기 문제를 수정했습니다. 다른 세션의 승인 전에 읽어 둔 차단 정보 때문에 비활성화 후 재등장한 지식이 다시 허용되는 경우를 재현하고, 잠금 후 최신 값을 다시 읽도록 수정했습니다. 최종 집중 검증에서 단위 752개와 통합 95개가 통과했습니다.
+
+`bash scripts/check-runtime.sh`는 단위 752개, 통합 1,439개와 HTTP·DB 재연결, 백업·격리 복원·복원 실패 롤백까지 종료 코드 0으로 완료했습니다. Chromium에서 답변 제출 후 지식 차단과 정정, 별도 학습 승인을 거쳐도 답변은 보존되고 과거 점수는 제외됨을 확인했습니다. 백업 검사는 기존 합성 데이터로 진행했으며 실제 운영 DB 업데이트, 실제 Vault·유료 모델 호출은 수행하지 않았습니다.

@@ -3,9 +3,10 @@ from knowledge_helpers import SCOPE, encoded_export
 from playwright.sync_api import expect
 from test_browser_auth import browser_login
 from test_browser_auth import chromium as chromium
+from test_browser_quiz import fill_answer, open_quiz, serve_quiz_browser
 from test_browser_quiz import quiz_runtime as quiz_runtime
-from test_browser_quiz import serve_quiz_browser
 from test_corrections import corrected, receive, report
+from test_knowledge_recovery import database_state
 from test_knowledge_storage import apply
 from test_review import blocked, proposal
 
@@ -16,10 +17,9 @@ PATH = "/knowledge/issues"
 
 
 @pytest.fixture
-def inbox(quiz_runtime, chromium, tmp_path):
+def review_runtime(quiz_runtime, tmp_path):
     p = quiz_runtime
     p.settings = p.settings.model_copy(update={"knowledge_export_dir": tmp_path})
-    apply(p.engine, blocked(43))
     root = tmp_path / SCOPE.relative_dir / "reviews"
     root.mkdir(parents=True)
     for rev in (1, 2):
@@ -31,6 +31,13 @@ def inbox(quiz_runtime, chromium, tmp_path):
         name = value["manifest_id"]
         (root / f"{name}.json").write_bytes(raw)
         (root / f"{name}.meta.json").write_bytes(metadata)
+    return p
+
+
+@pytest.fixture
+def inbox(review_runtime, chromium):
+    p = review_runtime
+    apply(p.engine, blocked(43))
     yield from serve_quiz_browser(p, chromium)
     assert not p.generations and not p.llm.calls
 
@@ -87,6 +94,25 @@ def test_inbox_stale_confirmation_and_sync(inbox):
         timeout=10000
     )
     expect(page.get_by_text("학습 범위에 추가되지 않습니다.", exact=False)).to_be_visible()
+    page.get_by_label("학습할 Claim").select_option("claim:demo:ready-only")
+    add = page.get_by_role("button", name="학습 범위에 추가")
+    expect(add).to_be_disabled()
+    confirm.check()
+    expect(add).to_be_enabled()
+    changed = blocked(45)
+    claim = changed["claims"][0]
+    claim["blocking_issue_refs"] = []
+    claim["verification"].update(revision=3, record_id="verified:3")
+    apply(p.engine, changed)
+    expect(page.get_by_text("정정 완료 후 내용이 바뀌었습니다.", exact=False)).to_be_visible(
+        timeout=10000
+    )
+    expect(confirm).not_to_be_checked()
+    expect(add).to_be_disabled()
+    confirm.check()
+    add.click()
+    expect(page.get_by_text("현재 내용의 학습 편입을 승인했습니다.")).to_be_visible(timeout=10000)
+    expect(add).to_have_count(0)
     page.get_by_role("link", name="검토함으로 돌아가기").click()
     expect(page.get_by_role("link", name="issue:ttl")).to_be_visible()
     page.get_by_label("검토 상태").select_option("OPEN")
@@ -112,3 +138,38 @@ def test_inbox_defer_dispute_and_history(inbox):
     expect(page.get_by_text("다른 버전의 근거입니다.")).to_be_visible()
     expect(page.get_by_role("button", name="수정 승인")).to_have_count(0)
     assert not export_requests(inbox.engine, "knowledge")["requests"]
+
+
+@pytest.fixture
+def review_quiz(review_runtime, chromium):
+    yield from serve_quiz_browser(review_runtime, chromium)
+
+
+def test_study_approval_does_not_restore_invalidated_score(review_quiz):
+    p = review_quiz
+    page = open_quiz(p)
+    card = page.locator("article").first
+    fill_answer(card)
+    card.get_by_role("button", name="답변 제출", exact=True).click()
+    expect(card.get_by_text("정답 보기: A", exact=True)).to_be_visible(timeout=10000)
+    before = database_state(p.engine)
+    apply(p.engine, blocked(43))
+    page.get_by_role("link", name="검토함", exact=True).click()
+    load_review(page, 1)
+    page.get_by_role("checkbox").check()
+    page.get_by_role("button", name="수정 승인").click()
+    expect(page.get_by_text("수정 승인 · 실행 대기", exact=True)).to_be_visible()
+    (request,) = export_requests(p.engine, "knowledge")["requests"]
+    full = corrected() | {"manifest_id": "knowledge-r44", "export_revision": 44}
+    apply(p.engine, full)
+    assert receive(p, report(request, full=full)) == "COMPLETED"
+    page.reload()
+    page.get_by_label("학습할 Claim").select_option("claim:demo:ready-only")
+    page.get_by_role("checkbox").check()
+    page.get_by_role("button", name="학습 범위에 추가").click()
+    expect(page.get_by_text("현재 내용의 학습 편입을 승인했습니다.")).to_be_visible(timeout=10000)
+    after = database_state(p.engine)
+    assert before["responses"] == after["responses"]
+    assert sorted(e["event_type"] for e in after["learning_events"]) == ["EXCLUDED", "GRADED"]
+    assert all(item["invalidated_at"] for item in after["quiz_items"])
+    assert len(p.generations) == 1 and len(p.llm.calls) == 1

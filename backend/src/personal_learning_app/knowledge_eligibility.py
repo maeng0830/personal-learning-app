@@ -10,6 +10,7 @@ from personal_learning_app.db import require_transaction
 from personal_learning_app.knowledge import Claim, Concept, Objective
 from personal_learning_app.knowledge_imports import KnowledgeImportError
 from personal_learning_app.knowledge_models import (
+    CorrectionStudyApproval,
     KnowledgeBlock,
     KnowledgeClaim,
     KnowledgeClaimSource,
@@ -37,7 +38,7 @@ def lock_knowledge_state(session: Session) -> None:
 
 
 def claim_eligibility(
-    session: Session, *, scope_key: str, claim_id: str, objective: Objective
+    session: Session, *, scope_key: str, claim_id: str, objective: Objective | None
 ) -> dict:
     # 여러 SELECT 사이에 import가 commit돼 서로 다른 FULL을 섞지 않도록 한 문장으로 읽습니다.
     sources = (
@@ -50,10 +51,22 @@ def claim_eligibility(
         .correlate(KnowledgeClaimVersion)
         .scalar_subquery()
     )
-    blocked = exists().where(
+    blocks = (
         KnowledgeBlock.vault_id == KnowledgeClaim.vault_id,
         KnowledgeBlock.claim_id == KnowledgeClaim.claim_id,
     )
+    approved = (
+        exists()
+        .where(
+            CorrectionStudyApproval.vault_id == KnowledgeBlock.vault_id,
+            CorrectionStudyApproval.claim_id == KnowledgeBlock.claim_id,
+            CorrectionStudyApproval.issue_id == KnowledgeBlock.issue_id,
+            CorrectionStudyApproval.import_id == KnowledgeBlock.study_import_id,
+            CorrectionStudyApproval.content_hash == KnowledgeClaimVersion.content_hash,
+        )
+        .correlate(KnowledgeBlock, KnowledgeClaimVersion)
+    )
+    blocked = exists().where(*blocks, ~approved).correlate(KnowledgeClaim, KnowledgeClaimVersion)
     query = (
         select(
             KnowledgeScope,
@@ -65,6 +78,7 @@ def claim_eligibility(
             func.clock_timestamp(),
             sources,
             blocked,
+            exists().where(*blocks),
         )
         .select_from(KnowledgeScope)
         .outerjoin(
@@ -112,9 +126,18 @@ def claim_eligibility(
         row = session.execute(query).one_or_none()
     if row is None:
         raise KnowledgeImportError("SCOPE_NOT_FOUND")
-    scope, identity, version, concept, concept_version, verification, now, source_ids, blocking = (
-        row
-    )
+    (
+        scope,
+        identity,
+        version,
+        concept,
+        concept_version,
+        verification,
+        now,
+        source_ids,
+        blocking,
+        has_blocks,
+    ) = row
     if identity is None:
         raise KnowledgeImportError("CLAIM_NOT_FOUND")
     reasons = []
@@ -163,7 +186,7 @@ def claim_eligibility(
     ):
         reasons.append("KNOWLEDGE_INVALID")
         return result
-    if objective not in definition.learning_objectives:
+    if objective is not None and objective not in definition.learning_objectives:
         reasons.append("OBJECTIVE_NOT_ALLOWED")
     study = claim.study
     if (
@@ -177,8 +200,7 @@ def claim_eligibility(
         reasons.append("NOT_STUDIED")
     if study.claim_content_hash != version.content_hash:
         reasons.append("STUDY_CONTENT_CHANGED")
-    if study.provenance == "USER_APPROVED":
-        # 앱 소유의 내용 hash별 학습 승인은 승인 기능 도입 뒤 연결합니다.
+    if study.provenance == "USER_APPROVED" and (not has_blocks or blocking):
         reasons.append("APPROVAL_REQUIRED")
     current = claim.verification
     if (
