@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import Field
 
+from personal_learning_app.json_input import decode_json_object
 from personal_learning_app.knowledge import Digest, Identifier, Revision
 from personal_learning_app.learning_llm import (
     MAX_LLM_INPUT_BYTES,
@@ -219,9 +220,9 @@ def freeze_call(policy: OpenAIPolicy, request: Request, *, input_token_bound: in
     return prepare_call(policy, request, input_token_bound=input_token_bound)[0]
 
 
-def prepare_call(
-    policy: OpenAIPolicy, request: Request, *, input_token_bound: int
-) -> tuple[OpenAICall, bytes]:
+def _validated_request(
+    policy: OpenAIPolicy, request: Request
+) -> tuple[OpenAIPolicy, Request, bytes]:
     try:
         policy = OpenAIPolicy.model_validate(policy.model_dump())
         # model_copy(update=...) 등으로 검증을 건너뛴 중첩 입력도 전송 전에 검사합니다.
@@ -231,7 +232,40 @@ def prepare_call(
             else SubjectiveGradingRequest
         )
         request = request_type.model_validate_json(request.model_dump_json(warnings="error"))
-        body = _request_body(policy, request)
+        return policy, request, _request_body(policy, request)
+    except KeyError, ValueError:
+        raise LearningLlmError("NOT_CONFIGURED") from None
+
+
+def input_count_body(policy: OpenAIPolicy, request: Request) -> bytes:
+    """계산 요청을 만들기만 합니다. 전송과 실제 호출 허가는 별도입니다."""
+    _, _, raw = _validated_request(policy, request)
+    body = json.loads(raw)
+    return _json(
+        {key: body[key] for key in ("model", "instructions", "input", "text", "truncation")}
+    ).encode()
+
+
+class InputCount(LlmModel):
+    body_hash: Digest
+    tokens: Annotated[int, Field(ge=1, le=MAX_SHORT_INPUT_TOKENS)]
+
+    @classmethod
+    def from_response(cls, sent_body: bytes, raw: bytes) -> InputCount:
+        try:
+            result = decode_json_object(raw, 4096)
+            if result.get("object") != "response.input_tokens" or "error" in result:
+                raise ValueError
+            return cls(body_hash=sha256(sent_body).hexdigest(), tokens=result["input_tokens"])
+        except ValueError, KeyError:
+            raise LearningLlmError("INVALID_OUTPUT") from None
+
+
+def prepare_call(
+    policy: OpenAIPolicy, request: Request, *, input_token_bound: int
+) -> tuple[OpenAICall, bytes]:
+    policy, request, body = _validated_request(policy, request)
+    try:
         return OpenAICall(
             policy=policy,
             price=PRICES[policy.model],

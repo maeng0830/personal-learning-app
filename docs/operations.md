@@ -1001,3 +1001,19 @@ fixture 등록 보완 후 `bash scripts/check-tests.sh tests/integration/test_br
 리뷰 후 한쪽 설정을 다시 불러올 때 모델 목록에서 빠진 모델의 자동 대체를 막고, 두 목적의 사용 가능 상태를 갱신하도록 수정했습니다. Chromium에서 단가 누락 시 직접 재선택, 키 제거 시 양쪽 상태 표시, 두 탭에서 두 목적 모두 변경 시 입력 보존과 덮어쓰기 차단을 검증했습니다. 같은 집중 명령으로 단위 723개와 통합 12개가 통과했습니다(`.local/test-results/pla-test-focused-44323a50f6574c2ebc295a056bd311c8/summary.json`).
 
 리뷰 반영 후 `bash scripts/check-runtime.sh`는 753.056초에 종료 코드 0으로 완료됐습니다. 단위 723개·통합 1,364개가 실패·오류·건너뛰기 없이 통과했고 HTTP 기동, DB 재연결, 백업·격리 복원, 손상된 백업의 복원 실패 시 롤백과 자원 정리를 확인했습니다. 결과는 `.local/test-results/pla-test-runtime-b4cd413cf273485e9df236e4c72d9318/summary.json`입니다.
+
+### 월 예산 원장 검증
+
+2026-12-12에 [5-3a 비용 원장](design/llm-execution.md#5-3a-월-예산-원장)을 격리 PostgreSQL에서 검증했습니다. `0019_llm_budget`은 기존 시도를 보존하고 월 잠금·예약·정산 이력 테이블을 빈 상태로 추가합니다. 새 운영 설정은 없습니다. 입력 토큰 계산 요청과 유료 모델 실행은 연결하지 않았습니다.
+
+```bash
+bash scripts/check-tests.sh tests/integration/test_llm_budget.py tests/integration/test_llm_policies.py tests/integration/test_quiz_generation_requests.py tests/integration/test_grading_attempts_storage.py tests/integration/test_recovery_resume.py
+```
+
+첫 집중 실행에서 Ruff가 반환형 표기를 지적해 수정했습니다. 이어 새 출제 fixture가 같은 학습 단위를 두 번 사용해 6개가 실패했습니다. 두 번째 슬롯의 목표를 구분한 뒤 원장 테스트 7개가 통과했습니다. 사용량 불일치와 잘못된 메타데이터 등의 검사를 추가한 집중 실행에서는 정적·형식 검사와 단위 749개, 통합 115개(원장 9개 포함)가 실패·오류·건너뜀 없이 통과했습니다. 실행 시간은 65.082초이며 결과는 `.local/test-results/pla-test-focused-04d59c7ce8844b7a8556fae951119b8c/summary.json`에 기록했습니다.
+
+리뷰 후 입력·출력 수량의 일부만 수신한 경우의 상한 검사, 늦게 확인된 과금 이상과 제공자 식별자 중복 방지를 보완했습니다. `bash scripts/check-tests.sh tests/integration/test_llm_budget.py`로 정적·형식 검사, 단위 751개와 통합 12개가 통과했습니다(24.105초, `.local/test-results/pla-test-focused-5e761f320f784dc48e563f6e7151edd4/summary.json`).
+
+최종 `bash scripts/check-runtime.sh`는 664.564초에 종료 코드 0으로 완료했습니다. 단위 751개와 통합 1,379개가 실패·오류·건너뜀 없이 통과했습니다. HTTP 상태, DB 재연결, 컨테이너 재생성 후 데이터 유지, 백업·격리 복원과 손상된 백업 복원 실패 시 롤백을 확인했습니다. 결과는 `.local/test-results/pla-test-runtime-6166a7b23a4141a5ba0d110eb5e299a0/summary.json`에 기록했습니다.
+
+잔액 경합, 재시도·늦은 정산·월 변경, 복원 후 비용 보류와 기존 이력 보존을 확인했습니다. 복원 준비 후에는 학습 작업 재개와 별개로 새 비용 예약이 차단됩니다. 비용 보류 해제 절차는 5-3b에서 구현합니다. 운영 DB 적용, 실제 토큰 계산·유료 호출·청구 검증은 수행하지 않았습니다.
