@@ -187,6 +187,8 @@ class TestRun:
             and app["ports"][0]["published"] == "18081"
             and app["environment"]["APP_ORIGIN"] == "http://localhost:18081"
             and "POSTGRES_PASSWORD" not in app["environment"]
+            and not app["environment"].get("OPENAI_API_KEY")
+            and "OPENAI_API_KEY" not in db["environment"]
             and export["read_only"]
             and Path(export["source"]).resolve()
             == (ROOT / ".local/test-knowledge-export").resolve()

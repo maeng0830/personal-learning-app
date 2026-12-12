@@ -5,6 +5,7 @@ import {
   parseToday, parseHistory, parseLearningSummary, postQuiz, reasonText, statusText,
 } from './quiz-api'
 import type { Answer, ItemResult, LearningUnitSummary, QuizItem, QuizSession, Submission, createTodayEntry } from './quiz-api'
+import LlmSettings from './LlmSettings'
 import { useApiQuery } from './useApiQuery'
 
 export type LearningVisit = { path: string; id: number; today: ReturnType<typeof createTodayEntry> }
@@ -368,10 +369,12 @@ export default function QuizLearning(props: Props) {
       <Link path="/today" navigate={props.navigate}>오늘의 학습</Link>
       <Link path="/history" navigate={props.navigate}>학습 이력</Link>
       <Link path="/learning" navigate={props.navigate}>학습 현황</Link>
+      <Link path="/settings/llm" navigate={props.navigate}>LLM 설정</Link>
     </nav>
     {path === '/today' ? <TodayPage {...props} />
       : path === '/history' ? <HistoryPage {...props} search={params === undefined ? '' : `?${params}`} />
       : path === '/learning' ? <LearningSummaryPage {...props} />
+      : path === '/settings/llm' ? <LlmSettings {...props} />
       : match ? <SessionPage {...props} sessionId={match[1]} results={Boolean(match[2])} />
       : <><h1 id="learning-title" tabIndex={-1}>화면을 찾지 못했습니다.</h1>
         <Link path="/today" navigate={props.navigate}>오늘 화면으로 이동</Link></>}

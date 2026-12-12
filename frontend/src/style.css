@@ -25,8 +25,8 @@ button:focus-visible { outline: 3px solid #b06d29; outline-offset: 4px; }
 button:disabled { cursor: wait; opacity: .65; }
 form { margin-top: 24px; }
 label { display: block; font-weight: 600; margin-bottom: 10px; }
-input { display: block; width: 100%; max-width: 400px; padding: 12px; border: 1px solid #899b91; border-radius: 6px; font: inherit; background: #fff; color: inherit; }
-input:focus-visible { outline: 3px solid #b06d29; outline-offset: 2px; }
+input, select { display: block; width: 100%; max-width: 400px; padding: 12px; border: 1px solid #899b91; border-radius: 6px; font: inherit; background: #fff; color: inherit; }
+input:focus-visible, select:focus-visible { outline: 3px solid #b06d29; outline-offset: 2px; }
 section .help { font-size: .875rem; color: #657069; }
 section .error { color: #963c25; }
 .setup-command { display: block; overflow-wrap: anywhere; margin-top: 16px; padding: 12px; background: #eeeee5; border-radius: 6px; line-height: 1.6; }
@@ -86,3 +86,9 @@ summary { cursor: pointer; font-weight: 650; }
 .learning-shell > section { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; padding: 16px 20px; }
 .learning-shell > section h2 { margin-right: auto; }
 .learning-shell > section p, .learning-shell > section button { margin: 0; }
+
+.policy-fields { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 16px; }
+.policy-fields label { min-width: 0; margin: 0; }
+.policy-fields input, .policy-fields select { margin-top: 8px; font-weight: 400; }
+.policy-fields small { display: block; margin-top: 6px; font-weight: 400; color: #52635d; }
+@media (max-width: 760px) { .policy-fields { grid-template-columns: 1fr; } }

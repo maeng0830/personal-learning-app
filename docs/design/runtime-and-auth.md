@@ -15,7 +15,7 @@
 | DB 접근 | SQLAlchemy 동기 `Session`과 Psycopg 3 | 단일 관리자 앱의 짧은 DB 작업부터 단순하게 구현합니다. DB 작업은 FastAPI의 동기 경로에서 처리하며 이벤트 루프에서 직접 실행하지 않습니다. |
 | 스키마 변경 | 배포 시 별도 Alembic 명령 | 자동 재시작이 스키마를 바꾸지 않습니다. 업데이트 때 백업·migration 명령을 실행해야 합니다. |
 | 인증 | 불투명 세션 쿠키와 PostgreSQL 세션 | 기존 7일 세션·즉시 무효화 정책에 맞습니다. JWT·OAuth·외부 인증 서비스는 도입하지 않습니다. |
-| 설정 | `pydantic-settings`로 프로세스 환경 읽기 | 인프라 설정과 비밀값은 재시작 시 적용합니다. 이후 LLM의 목적별 선택은 기존 정책대로 DB에서 관리합니다. |
+| 설정 | `pydantic-settings`로 프로세스 환경 읽기 | 인프라 설정과 비밀값은 재시작 시 적용합니다. LLM의 목적별 선택은 DB에서 관리합니다. |
 
 향후 비동기 LLM 호출과 작업 실행기는 별도 상세 설계에서 다룹니다. 외부 호출 중 DB 트랜잭션을 유지하거나 요청의 `Session`을 작업 실행기에 넘기지 않습니다. 동기·비동기 ORM을 동시에 준비하거나 미래 모듈용 빈 인터페이스·디렉터리를 만들지 않습니다.
 
@@ -104,6 +104,7 @@ Compose 루트 `.env`는 Compose가 읽어 필요한 변수만 각 서비스에 
 | `POSTGRES_PASSWORD` | 필수 비밀값, 기본값 없음 | DB 초기 관리 role의 비밀번호. db에만 전달 |
 | `APP_DB_USER` | `personal_learning` | 앱과 migration의 전용 접속 role. app과 DB 최초 초기화에 전달 |
 | `APP_DB_PASSWORD` | 필수 비밀값, 기본값 없음 | 앱 전용 role의 비밀번호. 빈 값·예제값·개행·NUL 금지 |
+| `OPENAI_API_KEY` | 선택 비밀값, 기본 빈 값 | app에만 전달하고 테스트용 Compose에서는 비웁니다. 비어 있거나 공백·비ASCII·제어 문자가 있으면 목적별 설정 저장을 차단하며 앱 기동과 조회는 유지합니다. |
 | `DB_HOST` / `DB_PORT` | Compose에서 `db` / `5432` | 개발 API도 컨테이너에서 같은 서비스 이름으로 연결. DB 호스트 포트 공개 없음 |
 | `APP_UID` / `APP_GID` | Compose용 호스트 사용자 UID/GID | 설치 시 `id -u`, `id -g`로 확인한 값을 사용. app은 UID 0으로 실행 금지 |
 | `KNOWLEDGE_EXPORT_HOST_DIR` | Compose용 호스트 폴더 | 앱에 경로 원문 전달 불필요. 처음에는 비어 있는 로컬 폴더 사용 |
@@ -113,7 +114,7 @@ Compose 루트 `.env`는 Compose가 읽어 필요한 변수만 각 서비스에 
 
 DB 최초 초기화 스크립트는 `APP_DB_USER`를 `NOSUPERUSER NOCREATEDB NOCREATEROLE` 로그인 role로 만들고 이 프로젝트 DB·스키마를 소유하게 합니다. 앱과 Alembic은 이 role을 함께 사용하며 다른 DB 관리나 서버 파일 접근 권한을 주지 않습니다. 초기화에서 SQL 식별자·비밀번호를 안전하게 인용하고 비밀번호를 명령행 인자·출력에 넣지 않습니다. 이 스크립트는 빈 DB 볼륨에서만 실행하며 기존 볼륨의 role·비밀번호를 환경변수 변경만으로 갱신했다고 간주하지 않습니다. 관리용 비밀번호를 별도로 두는 비용은 앱 프로세스에 DB superuser 권한을 주지 않기 위한 것입니다.
 
-세션 604800초·로그인 제한·해시 정책은 코드의 이름 있는 상수로 두고 이 단계에서는 관리자 설정 테이블을 만들지 않습니다. 향후 사용자 변경이 필요한 제품 설정은 별도 계약으로 이동합니다. LLM 키·모델 설정은 이 단계에서 필수값으로 만들거나 자동 seed하지 않습니다.
+세션 604800초·로그인 제한·해시 정책은 코드의 이름 있는 상수로 두고 이 단계에서는 관리자 설정 테이블을 만들지 않습니다. [목적별 LLM 설정](llm-execution.md#5-2-목적별-설정-관리)은 별도 테이블에서 관리합니다. 키는 서버 프로세스 환경에서만 읽고 모델은 자동 등록하지 않습니다.
 
 로컬 비밀 설정과 개인 export·백업은 Git에서 제외합니다. 기반 구현에서 `/.local/`을 제외하고 개발용 export와 백업을 각각 `.local/knowledge-export/`, `.local/backups/`에 배치합니다. 공개 fixture는 별도 테스트 폴더에 둡니다. `.env`·새 백업 파일 권한은 `0600`, 개인 자료 디렉터리는 `0700`으로 생성하고 기존 사용자 폴더 권한은 임의 변경하지 않습니다.
 
@@ -147,7 +148,7 @@ Compose의 시작 순서 제어는 초기 시작을 돕는 기능입니다. 실�
 
 ## 6. DB·migration·상태 확인
 
-Alembic만 스키마를 변경하며 `metadata.create_all()`을 운영 시작 경로에서 호출하지 않습니다. 빈 baseline에 이어 `0002_admin_credentials`에서 관리자 자격과 세션 테이블을, `0003_login_limits`에서 로그인 시도 제한 테이블을 추가합니다. `0004_knowledge_storage`는 3단계 내부 반영 함수가 사용하는 지식 테이블·제약을, `0005_import_tokens`는 import 전용 토큰과 scope 권한을 추가합니다. `0006_learning_identities`는 4단계의 Learning Unit·Recipe identity 두 테이블만 추가하며 행을 seed하지 않습니다. `0007_quiz_generation`은 날짜별 세션·생성 작업과 최소 전역 복구 상태를 추가합니다. 이 migration은 기술용 `learning_control(id=1)` 행만 초기화하며 세션/작업·개인 지식·학습 이력·LLM 설정을 seed하지 않습니다. 생성 작업을 복원 준비의 보류 대상에 포함합니다. `0008_quiz_items`는 슬롯·비공개 문항·전체 Claim 근거의 테이블·제약을 빈 상태로 추가하고 불변 지식 버전과 연결합니다. `0009_quiz_responses`는 빈 답변 원본 테이블과 전역 접수 순번을 추가합니다. `0010_grading_jobs`는 주관식 채점 작업과 복원 보류의 테이블·제약을 빈 상태로 추가합니다. `0011_grading_outcomes`는 응답당 불변 채점 결과 테이블과 점수/미채점·version·JSON 제약을 빈 상태로 추가합니다. 기존 답변을 자동 채점하거나 결과를 seed하지 않습니다. `0012_learning_events`는 빈 불변 학습 이벤트 테이블과 전역 원본/게시 version의 0 초기값·정합성 제약을 추가합니다. 기존 채점 결과를 이벤트로 자동 보충하지 않습니다. `0013_learning_replay`는 단일 미완료 replay 작업의 partial UNIQUE 인덱스와 상태/target/token/lease/복원 제약을 빈 테이블로 추가합니다. 기존 이벤트의 작업을 자동 seed하지 않습니다. 스키마 적용과 문항 공개/실제 제출은 별개이며 학습 projection·LLM 설정은 사용하는 후속 기능과 함께 추가합니다. 모델의 metadata는 migration 비교에 사용하며 기동 시 테이블·관리자 행을 생성하지 않습니다.
+Alembic만 스키마를 변경하며 `metadata.create_all()`을 운영 시작 경로에서 호출하지 않습니다. 빈 baseline에 이어 `0002_admin_credentials`에서 관리자 자격과 세션 테이블을, `0003_login_limits`에서 로그인 시도 제한 테이블을 추가합니다. `0004_knowledge_storage`는 3단계 내부 반영 함수가 사용하는 지식 테이블·제약을, `0005_import_tokens`는 import 전용 토큰과 scope 권한을 추가합니다. `0006_learning_identities`는 4단계의 Learning Unit·Recipe identity 두 테이블만 추가하며 행을 seed하지 않습니다. `0007_quiz_generation`은 날짜별 세션·생성 작업과 최소 전역 복구 상태를 추가합니다. 이 migration은 기술용 `learning_control(id=1)` 행만 초기화하며 세션/작업·개인 지식·학습 이력·LLM 설정을 seed하지 않습니다. 생성 작업을 복원 준비의 보류 대상에 포함합니다. `0008_quiz_items`는 슬롯·비공개 문항·전체 Claim 근거의 테이블·제약을 빈 상태로 추가하고 불변 지식 버전과 연결합니다. `0009_quiz_responses`는 빈 답변 원본 테이블과 전역 접수 순번을 추가합니다. `0010_grading_jobs`는 주관식 채점 작업과 복원 보류의 테이블·제약을 빈 상태로 추가합니다. `0011_grading_outcomes`는 응답당 불변 채점 결과 테이블과 점수/미채점·version·JSON 제약을 빈 상태로 추가합니다. 기존 답변을 자동 채점하거나 결과를 seed하지 않습니다. `0012_learning_events`는 빈 불변 학습 이벤트 테이블과 전역 원본/게시 version의 0 초기값·정합성 제약을 추가합니다. 기존 채점 결과를 이벤트로 자동 보충하지 않습니다. `0013_learning_replay`는 단일 미완료 replay 작업의 partial UNIQUE 인덱스와 상태/target/token/lease/복원 제약을 빈 테이블로 추가합니다. 기존 이벤트의 작업을 자동 seed하지 않습니다. 학습 계산·영속 작업과 복원 스키마에 이어 `0018_llm_policies`에서 목적별 설정 테이블을 빈 상태로 추가합니다. 스키마 적용이나 정책 저장은 유료 작업을 시작하지 않습니다. 모델의 metadata는 migration 비교에 사용하며 기동 시 테이블·관리자 행을 생성하지 않습니다.
 
 동시에 실행된 migration 명령은 같은 PostgreSQL advisory lock을 획득한 한 연결에서 순차 처리합니다. 잠금 대기는 최대 30초이며 실패하면 명령을 실패로 종료합니다. Alembic에 전달한 동일 연결에서 잠금을 유지하고, 트랜잭션이 끝나도 연결 수명 동안 보호되는 session advisory lock을 사용합니다. 소스의 migration head는 하나로 유지합니다.
 
