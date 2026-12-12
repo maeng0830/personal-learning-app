@@ -1,7 +1,6 @@
 """오늘 생성 명령의 준비 상태와 동일 작업 재사용을 판정합니다."""
 
 import json
-from datetime import timedelta
 
 from pydantic import ValidationError
 from sqlalchemy import select, update
@@ -14,6 +13,8 @@ from personal_learning_app.learning_models import (
     QuizGenerationJob,
     QuizSlot,
 )
+from personal_learning_app.llm_budget import reconciliation_required
+from personal_learning_app.llm_execution import check_budget, configured_execution, require_enabled
 from personal_learning_app.quiz import GenerationPlan, session_window
 from personal_learning_app.quiz_generation_finalization import (
     close_generation_for_knowledge,
@@ -23,10 +24,9 @@ from personal_learning_app.quiz_generation_finalization import (
 )
 from personal_learning_app.quiz_generation_retry import _inspect
 from personal_learning_app.quiz_generation_service import (
-    CALL_COMMIT_MARGIN_SECONDS,
-    SCRIPTED_CALL_TIMEOUT_SECONDS,
     _check_current_knowledge,
     check_scripted_permission,
+    generation_window,
 )
 from personal_learning_app.quiz_progress import close_abandoned_session
 from personal_learning_app.quiz_queries import session_view
@@ -47,11 +47,17 @@ def _plan(job):
         raise QuizStorageError("GENERATION_PLAN_INVALID") from None
 
 
-def _configuration(settings, client, allowed):
-    # 운영 provider와 비용 예약은 후속 구현 전까지 신규 생성을 열지 않습니다.
-    if settings.app_env not in {"development", "test"} or client is None:
+def _configuration(settings, client, allowed, plan):
+    if plan.execution is not None:
+        require_enabled(plan.execution)
+    elif (
+        plan.execution_backend == "SCRIPTED"
+        and client is not None
+        and settings.app_env in {"development", "test"}
+    ):
+        check_scripted_permission(settings, client, allowed)
+    else:
         raise QuizStorageError("NOT_CONFIGURED")
-    check_scripted_permission(settings, client, allowed)
 
 
 def _action(session, current, control, now, settings, client, allowed):
@@ -62,11 +68,19 @@ def _action(session, current, control, now, settings, client, allowed):
         return "NONE", daily.closed_reason, None
     if job is not None and job.status not in {"BLOCKED_BY_BUDGET", "BLOCKED_BY_RECOVERY"}:
         if job.status in {"QUEUED", "RUNNING", "RETRY_WAIT"}:
-            uses = generation_knowledge_uses(session, _plan(job))
+            plan = _plan(job)
+            uses = generation_knowledge_uses(session, plan)
             if any(use.permanent_reason for use in uses):
                 return "NONE", "KNOWLEDGE_CHANGED", None
             if any(not use.available for use in uses):
                 return "NONE", "GENERATION_KNOWLEDGE_PENDING", None
+            if plan.execution:
+                try:
+                    require_enabled(plan.execution)
+                except QuizStorageError as error:
+                    return "NONE", error.code, None
+                if reconciliation_required(session, control):
+                    return "NONE", "COST_RECONCILIATION_REQUIRED", None
         return "NONE", None, None
     if (
         control.projection_rebuild_required
@@ -96,11 +110,13 @@ def _action(session, current, control, now, settings, client, allowed):
             count = session.scalar(
                 select(QuizSlot.id).where(QuizSlot.generation_job_id == job.id).limit(1)
             )
+            request_id = None
             if count is not None:
                 result = _inspect(session, None, job, plan)
                 if result.action == "COMPLETE":
                     # 신규 호출이 없는 공개/실패 마감은 비용 허가와 호출 시간 여유가 불필요합니다.
                     return "RESUME", None, plan
+                request_id = result.request_id
                 due = max(now, job.next_run_at, result.next_run_at or now)
             elif session.scalar(
                 select(GenerationRequest.id).where(GenerationRequest.job_id == job.id).limit(1)
@@ -108,17 +124,26 @@ def _action(session, current, control, now, settings, client, allowed):
                 raise QuizStorageError("GENERATION_PLAN_INVALID")
             else:
                 due = max(now, job.next_run_at)
-            if (
-                due + timedelta(seconds=SCRIPTED_CALL_TIMEOUT_SECONDS + CALL_COMMIT_MARGIN_SECONDS)
-                > daily.deadline_at
-            ):
+            if due + generation_window(plan) > daily.deadline_at:
                 raise QuizStorageError("GENERATION_DEADLINE")
-            _configuration(settings, client, allowed)
+            _configuration(settings, client, allowed, plan)
+            if plan.execution:
+                check_budget(session, control, plan.execution, request_id)
             return "RESUME", None, plan
-        _configuration(settings, client, allowed)
-        plan = select_generation_plan(session, now)
+        execution = None
+        if client is None:
+            execution = configured_execution(session, "QUIZ_GENERATION")
+            require_enabled(configured_execution(session, "SUBJECTIVE_GRADING"))
+            check_budget(session, control, execution)
+        elif settings.app_env in {"development", "test"}:
+            check_scripted_permission(settings, client, allowed)
+        else:
+            raise QuizStorageError("NOT_CONFIGURED")
+        plan = select_generation_plan(session, now, execution=execution)
         if plan is None:
             raise QuizStorageError("NO_ELIGIBLE_UNITS")
+        if execution and now + generation_window(plan) > session_window(now)[1]:
+            raise QuizStorageError("GENERATION_DEADLINE")
         return "START", None, plan
     except QuizStorageError as error:
         return "NONE", error.code, None

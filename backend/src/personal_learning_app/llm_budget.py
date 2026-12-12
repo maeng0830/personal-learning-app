@@ -122,6 +122,31 @@ def _open_reviews():
     )
 
 
+def reconciliation_required(session, control):
+    return (
+        control.recovery_required
+        or _restore_pending(session, control.recovery_epoch)
+        or session.scalar(_open_reviews().limit(1)) is not None
+    )
+
+
+def budget_view(session, control):
+    month = _now(session).astimezone(SEOUL).date().replace(day=1)
+    total = committed_cost(session, month)
+    attempts = _attempt_costs().subquery()
+    pending = session.scalar(
+        select(func.sum(attempts.c.amount)).where(attempts.c.month == month, attempts.c.pending)
+    ) or Decimal(0)
+    return {
+        "month": month.strftime("%Y-%m"),
+        "limit_usd": str(MONTHLY_LIMIT),
+        "settled_usd": format(total - pending, "f"),
+        "reserved_usd": format(pending, "f"),
+        "remaining_usd": format(max(Decimal(0), MONTHLY_LIMIT - total), "f"),
+        "reconciliation_required": reconciliation_required(session, control),
+    }
+
+
 def _lock_ledger(session):
     require_transaction(session)
     # 잠금 대기 후 직전 트랜잭션의 예약과 모든 월의 과금 이상을 다시 읽어야 합니다.
@@ -178,9 +203,7 @@ def reserve_call(
             ):
                 raise QuizStorageError("RESERVATION_CONFLICT")
             return None
-        if control.recovery_required or _restore_pending(session, control.recovery_epoch):
-            raise QuizStorageError("COST_RECONCILIATION_REQUIRED")
-        if session.scalar(_open_reviews().limit(1)):
+        if reconciliation_required(session, control):
             raise QuizStorageError("COST_RECONCILIATION_REQUIRED")
 
         generation = policy.purpose == "QUIZ_GENERATION"

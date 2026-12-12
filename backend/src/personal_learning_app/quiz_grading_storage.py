@@ -57,12 +57,16 @@ def _response_grading_context(response: QuizResponse) -> dict:
 
 
 def _new_plan(
-    response: QuizResponse, execution_backend: str | None, prompt_version: str | None
+    response: QuizResponse,
+    execution_backend: str | None,
+    prompt_version: str | None,
+    execution=None,
 ) -> GradingPlan:
     try:
         value = {
             "schema_version": 1,
             "execution_backend": execution_backend,
+            "execution": execution.model_dump(mode="json") if execution else None,
             "request": {
                 "schema_version": 1,
                 "purpose": "SUBJECTIVE_GRADING",
@@ -83,6 +87,7 @@ def store_subjective_response(
     *,
     execution_backend: str | None,
     prompt_version: str | None,
+    execution=None,
 ) -> SubjectiveSubmission:
     require_transaction(session)
     try:
@@ -101,7 +106,7 @@ def store_subjective_response(
             return SubjectiveSubmission(response, job)
         if existed:
             raise QuizStorageError("GRADING_JOB_MISSING")
-        plan = _new_plan(response, execution_backend, prompt_version)
+        plan = _new_plan(response, execution_backend, prompt_version, execution)
         job = session.scalar(
             insert(GradingJob)
             .values(

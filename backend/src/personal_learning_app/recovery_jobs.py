@@ -36,8 +36,7 @@ from personal_learning_app.quiz_generation_finalization import (
 from personal_learning_app.quiz_generation_requests import RETRYABLE_ERRORS
 from personal_learning_app.quiz_generation_retry import _inspect
 from personal_learning_app.quiz_generation_service import (
-    CALL_COMMIT_MARGIN_SECONDS,
-    SCRIPTED_CALL_TIMEOUT_SECONDS,
+    generation_window,
 )
 from personal_learning_app.quiz_grading_execution import _last_attempt
 from personal_learning_app.quiz_item_storage import _check_claim_versions
@@ -150,14 +149,10 @@ def _generation_decision(session, job, now, settings, client, allowed):
             if result
             else job.next_run_at
         )
-        if (
-            max(now, due)
-            + timedelta(seconds=SCRIPTED_CALL_TIMEOUT_SECONDS + CALL_COMMIT_MARGIN_SECONDS)
-            > daily.deadline_at
-        ):
+        if max(now, due) + generation_window(plan) > daily.deadline_at:
             raise QuizStorageError("GENERATION_DEADLINE")
         try:
-            _configuration(settings, client, allowed)
+            _configuration(settings, client, allowed, plan)
         except QuizStorageError as error:
             if (
                 error.code != "BUDGET_UNAVAILABLE"
@@ -191,7 +186,9 @@ def _grading_decision(session, job, settings, client, allowed):
         raise QuizStorageError("REQUIRES_REVIEW")
     if last and last.attempt_no == 3:
         return "FAIL", "ATTEMPTS_EXHAUSTED", None
-    _configuration(settings, client, allowed)
+    if plan.execution_backend == "UNCONFIGURED":
+        return "FAIL", "NOT_CONFIGURED", None
+    _configuration(settings, client, allowed, plan)
     due = job.next_run_at
     if last:
         retry_at = (
@@ -316,7 +313,7 @@ def _apply_grading(session, decision):
                 "FAILED",
                 None,
                 "채점 결과를 확정하지 못했습니다.",
-                "ATTEMPTS_EXHAUSTED",
+                decision.reason,
                 None,
                 job=job,
                 request_id=plan.request.request_id,

@@ -1,9 +1,9 @@
-"""개발·테스트 대역을 한 번 호출하고 결과와 비공개 초안을 함께 저장합니다."""
+"""생성 요청을 한 번 호출하고 결과와 비공개 초안을 함께 저장합니다."""
 
 import asyncio
 from dataclasses import dataclass
 from datetime import timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
@@ -18,6 +18,13 @@ from personal_learning_app.knowledge_models import (
 from personal_learning_app.learning_llm import GenerationResult, LearningLlmError
 from personal_learning_app.learning_llm_testing import ScriptedLearningLlmClient
 from personal_learning_app.learning_models import QuizItem, QuizSlot
+from personal_learning_app.llm_execution import (
+    execute_reserved,
+    prepare_count,
+    reserve_execution,
+    resolve_count,
+)
+from personal_learning_app.openai_client import COUNT_TIMEOUT_SECONDS
 from personal_learning_app.quiz_generation_execution import (
     GenerationExecutionClaim,
     renew_generation,
@@ -40,6 +47,15 @@ from personal_learning_app.settings import Settings
 
 SCRIPTED_CALL_TIMEOUT_SECONDS = 30
 CALL_COMMIT_MARGIN_SECONDS = 15
+
+
+def generation_window(plan):
+    timeout = (
+        plan.execution.policy.timeout_seconds + COUNT_TIMEOUT_SECONDS
+        if plan.execution
+        else SCRIPTED_CALL_TIMEOUT_SECONDS
+    )
+    return timedelta(seconds=timeout + CALL_COMMIT_MARGIN_SECONDS)
 
 
 @dataclass(frozen=True)
@@ -109,6 +125,8 @@ def _summary(session, job_id, attempt, *, called):
 def _prepare(engine, claim, request_id, attempt_id, slot_nos):
     with Session(engine) as session, session.begin():
         control, daily, job, plan = _context(session, claim)
+        if plan.execution is not None:
+            raise QuizStorageError("SCRIPTED_EXECUTION_FORBIDDEN")
         request = register_generation_request(session, claim, request_id, slot_nos)
         _check_claim_versions(session, plan)
         _check_current_knowledge(session, request)
@@ -203,4 +221,48 @@ async def generate_scripted_drafts(
         value = LearningLlmError("TIMEOUT")
     except LearningLlmError as error:
         value = error
+    return await asyncio.to_thread(_finish, engine, claim, attempt_id, value)
+
+
+def _prepare_openai(engine, claim, request_id, attempt_id, count=None):
+    with Session(engine) as session, session.begin():
+        control, daily, job, plan = _context(session, claim)
+        if plan.execution is None:
+            raise QuizStorageError("NOT_CONFIGURED")
+        request = _load_request(session, job.id, plan, request_id)
+        _check_claim_versions(session, plan)
+        _check_current_knowledge(session, request)
+        if job.next_run_at > _now(session):
+            raise QuizStorageError("GENERATION_RETRY_NOT_DUE")
+        if count is None:
+            window = generation_window(plan)
+            if daily.deadline_at - _now(session) < window:
+                raise QuizStorageError("GENERATION_CALL_WINDOW_TOO_SHORT")
+            renew_generation(session, claim, duration=window + timedelta(seconds=30))
+            prepared = prepare_count(session, control, plan.execution, request)
+        else:
+            window = timedelta(
+                seconds=plan.execution.policy.timeout_seconds + CALL_COMMIT_MARGIN_SECONDS
+            )
+            ticket = begin_generation_attempt(session, claim, request_id, attempt_id)
+            if not ticket.created:
+                raise QuizStorageError("RESERVATION_CONFLICT")
+            prepared = reserve_execution(session, plan.execution, attempt_id, count)
+        _check_current_knowledge(session, request)
+        _boundary(session, control, daily, job, claim)
+        if job.lease_expires_at - _now(session) < window:
+            raise QuizStorageError("GENERATION_CALL_WINDOW_TOO_SHORT")
+        return request, prepared
+
+
+async def generate_openai_drafts(engine, claim, request_id):
+    attempt_id = uuid4()
+    args = engine, claim, request_id, attempt_id
+    try:
+        _, prepared = await asyncio.to_thread(_prepare_openai, *args)
+        count = await resolve_count(engine, request_id, prepared)
+        request, call = await asyncio.to_thread(_prepare_openai, *args, count)
+    except LearningLlmError:
+        raise QuizStorageError("INPUT_COUNT_FAILED") from None
+    value = await execute_reserved(engine, attempt_id, call, request)
     return await asyncio.to_thread(_finish, engine, claim, attempt_id, value)

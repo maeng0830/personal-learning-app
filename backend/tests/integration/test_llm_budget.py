@@ -359,6 +359,7 @@ def test_migration_preserves_old_attempts_without_reserving(database_engine, mig
     before = database_state(database_engine, reflect=True)
     subprocess.run(migration_command, check=True, capture_output=True)
     assert database_state(database_engine) == before | {
+        "llm_input_counts": [],
         "llm_budget_months": [],
         "llm_reservations": [],
         "llm_cost_events": [],

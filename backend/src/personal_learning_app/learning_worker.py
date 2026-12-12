@@ -30,6 +30,8 @@ from personal_learning_app.learning_replay_storage import (
     release_learning_replay,
     renew_learning_replay,
 )
+from personal_learning_app.llm_budget import reconciliation_required
+from personal_learning_app.openai_client import execution_approved, openai_api_key
 from personal_learning_app.quiz_generation_execution import claim_generation, release_generation
 from personal_learning_app.quiz_generation_finalization import (
     close_generation_for_knowledge,
@@ -41,16 +43,16 @@ from personal_learning_app.quiz_generation_retry import (
     schedule_generation_continuation,
 )
 from personal_learning_app.quiz_generation_service import (
-    CALL_COMMIT_MARGIN_SECONDS,
-    SCRIPTED_CALL_TIMEOUT_SECONDS,
     _context,
     check_scripted_permission,
+    generate_openai_drafts,
     generate_scripted_drafts,
+    generation_window,
 )
 from personal_learning_app.quiz_grading_execution import (
     claim_grading,
     defer_grading,
-    grade_scripted_response,
+    grade_response,
 )
 from personal_learning_app.quiz_item_storage import ensure_generation_slots
 from personal_learning_app.quiz_storage import QuizStorageError, _now
@@ -124,6 +126,16 @@ def _claim_generation(engine, calls_allowed):
         ):
             return None
         now = _now(session)
+        backend = QuizGenerationJob.input_snapshot["execution_backend"].astext
+        permitted = False
+        if calls_allowed:
+            permitted = backend == "SCRIPTED"
+        elif (
+            execution_approved()
+            and openai_api_key()
+            and not reconciliation_required(session, control)
+        ):
+            permitted = backend == "OPENAI"
         # 세션을 먼저 잠그고 job을 나중에 잠급니다. 역순으로 기존 서비스를 호출하지 않습니다.
         daily = session.scalar(
             select(DailySession)
@@ -139,9 +151,7 @@ def _claim_generation(engine, calls_allowed):
                             ("QUEUED", "RUNNING", "RETRY_WAIT", "BLOCKED_BY_BUDGET")
                         ),
                     ),
-                    and_(
-                        DailySession.deadline_at > now, _due(QuizGenerationJob, now), calls_allowed
-                    ),
+                    and_(DailySession.deadline_at > now, _due(QuizGenerationJob, now), permitted),
                 ),
             )
             .order_by(DailySession.deadline_at, QuizGenerationJob.next_run_at, QuizGenerationJob.id)
@@ -169,6 +179,11 @@ def _claim_grading(engine):
         if control is None:
             return None
         now = _now(session)
+        permitted = (
+            GradingJob.input_snapshot["execution_backend"].astext != "OPENAI"
+            if reconciliation_required(session, control)
+            else True
+        )
         daily = session.scalar(
             select(DailySession)
             .join(QuizGenerationJob, QuizGenerationJob.session_id == DailySession.id)
@@ -178,6 +193,7 @@ def _claim_grading(engine):
             .join(GradingJob, GradingJob.response_id == QuizResponse.id)
             .where(
                 _due(GradingJob, now),
+                permitted,
                 GradingJob.recovery_epoch.is_not_distinct_from(control.recovery_epoch),
                 QuizItem.invalidated_at.is_(None),
             )
@@ -196,6 +212,7 @@ def _claim_grading(engine):
             .where(
                 QuizGenerationJob.session_id == daily.id,
                 _due(GradingJob, now),
+                permitted,
                 GradingJob.recovery_epoch.is_not_distinct_from(control.recovery_epoch),
                 QuizItem.invalidated_at.is_(None),
             )
@@ -213,24 +230,29 @@ def _defer_grading(engine, claim):
 
 def _generation_step(engine, claim, *, after_call=False):
     with Session(engine) as session, session.begin():
-        _, daily, _, _ = _context(session, claim)
+        _, daily, _, plan = _context(session, claim)
         if close_generation_for_knowledge(session, claim.job_id) is not None:
             return None
         ensure_generation_slots(session, claim.job_id)
         result = inspect_generation_continuation(session, claim)
         now = _now(session)
-        window = timedelta(seconds=SCRIPTED_CALL_TIMEOUT_SECONDS + CALL_COMMIT_MARGIN_SECONDS)
+        window = generation_window(plan)
         if (
             not after_call
             and result.action == "CALL"
             and result.next_run_at <= now
             and now + window <= daily.deadline_at
         ):
-            return result
+            return result, plan.execution_backend
         result = schedule_generation_continuation(session, claim)
         if result.action in {"COMPLETE", "DEADLINE"}:
             finalize_generation(session, claim)
         return None
+
+
+def _stop_generation(engine, claim, reason):
+    with Session(engine) as session, session.begin():
+        finalize_generation(session, claim, stop_reason=reason)
 
 
 def _publish_replay(engine, calculation):
@@ -338,18 +360,32 @@ class LearningWorker:
                 asyncio.to_thread(_generation_step, self.engine, claim)
             )
             if result is not None:
-                await complete_before_cancel(
-                    generate_scripted_drafts(
-                        self.engine,
-                        claim,
-                        result.request_id,
-                        uuid4(),
-                        result.slot_nos,
-                        settings=self.settings,
-                        learning_llm=self.learning_llm,
-                        budget_allowed=self.budget_allowed,
+                result, backend = result
+                if backend == "OPENAI":
+                    try:
+                        await complete_before_cancel(
+                            generate_openai_drafts(self.engine, claim, result.request_id)
+                        )
+                    except QuizStorageError as error:
+                        if error.code not in {"BUDGET_UNAVAILABLE", "INPUT_COUNT_FAILED"}:
+                            raise
+                        await complete_before_cancel(
+                            asyncio.to_thread(_stop_generation, self.engine, claim, error.code)
+                        )
+                        return
+                else:
+                    await complete_before_cancel(
+                        generate_scripted_drafts(
+                            self.engine,
+                            claim,
+                            result.request_id,
+                            uuid4(),
+                            result.slot_nos,
+                            settings=self.settings,
+                            learning_llm=self.learning_llm,
+                            budget_allowed=self.budget_allowed,
+                        )
                     )
-                )
                 await complete_before_cancel(
                     asyncio.to_thread(_generation_step, self.engine, claim, after_call=True)
                 )
@@ -368,7 +404,7 @@ class LearningWorker:
             return
         try:
             await complete_before_cancel(
-                grade_scripted_response(
+                grade_response(
                     self.engine,
                     claim,
                     settings=self.settings,

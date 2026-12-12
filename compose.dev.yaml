@@ -2,6 +2,7 @@ services:
   app:
     environment:
       APP_ENV: development
+      OPENAI_EXECUTION_APPROVAL: ""
       APP_ORIGIN: http://localhost:5173
     ports: !override
       - "127.0.0.1:8000:8000"

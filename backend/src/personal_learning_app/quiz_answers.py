@@ -11,6 +11,7 @@ from personal_learning_app.learning_models import (
     QuizResponse,
     QuizSlot,
 )
+from personal_learning_app.llm_execution import configured_execution, require_enabled
 from personal_learning_app.quiz import session_window
 from personal_learning_app.quiz_grading_storage import store_subjective_response
 from personal_learning_app.quiz_knowledge import require_item_knowledge
@@ -29,11 +30,25 @@ def accept_answer(session, item_id, submission):
         outcome = store_mcq_response(session, item_id, submission)
         response = session.get(QuizResponse, outcome.response_id)
     else:
+        backend = session.scalar(
+            select(QuizGenerationJob.input_snapshot["execution_backend"].astext)
+            .join(QuizSlot, QuizSlot.generation_job_id == QuizGenerationJob.id)
+            .join(QuizItem, QuizItem.slot_id == QuizSlot.id)
+            .where(QuizItem.id == item_id)
+        )
+        execution = None
+        if backend == "OPENAI" and existing is None:
+            try:
+                execution = configured_execution(session, "SUBJECTIVE_GRADING")
+                require_enabled(execution)
+            except QuizStorageError:
+                backend, execution = "UNCONFIGURED", None
         stored = store_subjective_response(
             session,
             item_id,
             submission,
-            execution_backend="SCRIPTED",
+            execution_backend=backend,
+            execution=execution,
             prompt_version="subjective-grading-v1",
         )
         response = stored.response

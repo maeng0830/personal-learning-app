@@ -18,6 +18,13 @@ from personal_learning_app.learning_llm import (
     validate_grading_result,
 )
 from personal_learning_app.learning_models import GradingAttempt, GradingJob
+from personal_learning_app.llm_execution import (
+    execute_reserved,
+    prepare_count,
+    reserve_execution,
+    resolve_count,
+)
+from personal_learning_app.openai_client import COUNT_TIMEOUT_SECONDS
 from personal_learning_app.quiz_generation_requests import RETRYABLE_ERRORS
 from personal_learning_app.quiz_generation_service import (
     CALL_COMMIT_MARGIN_SECONDS,
@@ -135,7 +142,7 @@ def _permission_failure(settings, client, allowed):
     return None
 
 
-def _prepare(engine, claim, attempt_id, settings, client, allowed):
+def _prepare(engine, claim, attempt_id, settings, client, allowed, count=None):
     with Session(engine) as session, session.begin(), session.no_autoflush:
         control, job, _, response, plan = _context(session, claim.job_id, claim=claim)
         deadline = job.lease_expires_at
@@ -164,7 +171,18 @@ def _prepare(engine, claim, attempt_id, settings, client, allowed):
             )
             if due is None or _now(session) < due:
                 raise QuizStorageError("GRADING_RETRY_NOT_DUE")
-        if reason := _permission_failure(settings, client, allowed):
+        if plan.execution and count is None:
+            prepared = prepare_count(session, control, plan.execution, plan.request)
+            _check_execution(session, control, job, claim.execution_token, claim.recovery_epoch)
+            if deadline - _now(session) < timedelta(
+                seconds=COUNT_TIMEOUT_SECONDS + CALL_COMMIT_MARGIN_SECONDS
+            ):
+                raise QuizStorageError("GRADING_CALL_WINDOW_TOO_SHORT")
+            return plan.request, prepared
+        reason = "NOT_CONFIGURED" if plan.execution_backend == "UNCONFIGURED" else None
+        if plan.execution_backend == "SCRIPTED":
+            reason = _permission_failure(settings, client, allowed)
+        if reason:
             store_ungraded_outcome(
                 session,
                 response.id,
@@ -175,12 +193,19 @@ def _prepare(engine, claim, attempt_id, settings, client, allowed):
             _refresh_progress(session, response.id, deadline)
             return None
         now = _now(session)
-        window = timedelta(seconds=SCRIPTED_CALL_TIMEOUT_SECONDS + CALL_COMMIT_MARGIN_SECONDS)
+        if now >= deadline:
+            raise QuizStorageError("EXECUTION_REPLACED")
+        timeout = (
+            plan.execution.policy.timeout_seconds
+            if plan.execution
+            else SCRIPTED_CALL_TIMEOUT_SECONDS
+        )
+        window = timedelta(seconds=timeout + CALL_COMMIT_MARGIN_SECONDS)
         if job.lease_expires_at - now < window:
             session.execute(
                 update(GradingJob)
                 .where(GradingJob.id == job.id)
-                .values(lease_expires_at=now + GRADING_LEASE)
+                .values(lease_expires_at=now + max(GRADING_LEASE, window + timedelta(seconds=30)))
             )
         deadline = job.lease_expires_at
         number = last.attempt_no + 1 if last else 1
@@ -196,10 +221,15 @@ def _prepare(engine, claim, attempt_id, settings, client, allowed):
                 started_at=now,
             )
         )
+        call = (
+            reserve_execution(session, plan.execution, attempt_id, count)
+            if plan.execution
+            else None
+        )
         _check_execution(session, control, job, claim.execution_token, claim.recovery_epoch)
         if deadline - _now(session) < window:
             raise QuizStorageError("GRADING_CALL_WINDOW_TOO_SHORT")
-        return plan.request
+        return plan.request, call
 
 
 def _refresh_progress(session, response_id, deadline):
@@ -291,13 +321,43 @@ def _finish(engine, claim, attempt_id, value):
             _refresh_progress(session, response.id, deadline)
 
 
-async def grade_scripted_response(engine, claim, *, settings, learning_llm, budget_allowed):
+def _ungraded(engine, claim, reason):
+    with Session(engine) as session, session.begin():
+        _, job, _, response, _ = _context(session, claim.job_id, claim=claim)
+        deadline = job.lease_expires_at
+        store_ungraded_outcome(
+            session,
+            response.id,
+            reason,
+            execution_token=claim.execution_token,
+            recovery_epoch=claim.recovery_epoch,
+        )
+        _refresh_progress(session, response.id, deadline)
+
+
+async def grade_response(engine, claim, *, settings, learning_llm, budget_allowed):
     """시도 commit 뒤 연결을 반환하고 한 번 호출합니다. 다음 호출은 DB 예약을 따릅니다."""
     attempt_id = uuid4()
-    request = await asyncio.to_thread(
-        _prepare, engine, claim, attempt_id, settings, learning_llm, budget_allowed
-    )
-    if request is None:
+    args = engine, claim, attempt_id, settings, learning_llm, budget_allowed
+    try:
+        prepared = await asyncio.to_thread(_prepare, *args)
+        if prepared is None:
+            return
+        request, pending = prepared
+        if pending is not None:
+            count = await resolve_count(engine, request.request_id, pending)
+            request, call = await asyncio.to_thread(_prepare, *args, count)
+    except LearningLlmError:
+        await asyncio.to_thread(_ungraded, engine, claim, "INPUT_COUNT_FAILED")
+        return
+    except QuizStorageError as error:
+        if error.code not in {"NOT_CONFIGURED", "BUDGET_UNAVAILABLE"}:
+            raise
+        await asyncio.to_thread(_ungraded, engine, claim, error.code)
+        return
+    if pending is not None:
+        value = await execute_reserved(engine, attempt_id, call, request)
+        await asyncio.to_thread(_finish, engine, claim, attempt_id, value)
         return
     try:
         async with asyncio.timeout(SCRIPTED_CALL_TIMEOUT_SECONDS):

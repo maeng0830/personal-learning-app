@@ -239,9 +239,9 @@ def test_reclaim_preserves_started_calls_and_exhausts_without_fourth_call(gradin
         with Session(p.engine) as session, session.begin():
             claim = claim_grading(session, p.grading_id)
         assert claim is not None
-        assert (
-            execution._prepare(p.engine, claim, uuid4(), p.worker.settings, llm(p), True)
-            == p.request
+        assert execution._prepare(p.engine, claim, uuid4(), p.worker.settings, llm(p), True) == (
+            p.request,
+            None,
         )
         p.now += timedelta(seconds=61)
     p.worker.learning_llm = llm(p)
@@ -310,7 +310,7 @@ def test_expired_owner_cannot_finish_after_takeover(grading):
     assert database_state(p.engine) == before
     assert new.execution_token != old.execution_token
     asyncio.run(
-        execution.grade_scripted_response(
+        execution.grade_response(
             p.engine, new, settings=p.worker.settings, learning_llm=llm(p), budget_allowed=True
         )
     )

@@ -51,6 +51,8 @@ const reasons: Record<string, string> = {
   PRICE_UNAVAILABLE: '등록 단가를 확인할 수 없습니다. 사용 가능한 모델을 다시 확인해 주세요.',
   KEY_UNAVAILABLE: '서버의 OpenAI 키 설정을 확인해 주세요.',
   NOT_CONFIGURED: '문제 생성과 채점 설정이 아직 준비되지 않았습니다.',
+  COST_RECONCILIATION_REQUIRED: '비용 대조가 필요해 새 호출을 보류합니다. LLM 설정에서 확인해 주세요.',
+  INPUT_COUNT_FAILED: '입력 토큰 수를 확인할 수 없어 처리를 종료했습니다.',
   BUDGET_UNAVAILABLE: '이번 달에 사용할 수 있는 채점·생성 예산이 부족합니다.',
   NO_ELIGIBLE_UNITS: '현재 출제할 수 있는 검증된 학습 내용이 없습니다.',
   LEARNING_STATE_PENDING: '학습 상태를 계산하고 있습니다. 완료 후 오늘 화면을 다시 열어 주세요.',

@@ -87,6 +87,11 @@ summary { cursor: pointer; font-weight: 650; }
 .learning-shell > section h2 { margin-right: auto; }
 .learning-shell > section p, .learning-shell > section button { margin: 0; }
 
+.budget-values { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.budget-values dt { color: #52635d; font-size: .875rem; }
+.budget-values dd { margin: 6px 0 0; font-variant-numeric: tabular-nums; font-weight: 650; overflow-wrap: anywhere; }
+.budget-values div:last-child { color: #20604c; }
+@media (max-width: 760px) { .budget-values { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .policy-fields { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 16px; }
 .policy-fields label { min-width: 0; margin: 0; }
 .policy-fields input, .policy-fields select { margin-top: 8px; font-weight: 400; }

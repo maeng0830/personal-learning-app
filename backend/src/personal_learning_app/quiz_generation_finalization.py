@@ -2,7 +2,6 @@
 
 import json
 from dataclasses import dataclass
-from datetime import timedelta
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -28,10 +27,9 @@ from personal_learning_app.quiz_generation_quality import (
 from personal_learning_app.quiz_generation_requests import _last_attempt, _load_request, _result
 from personal_learning_app.quiz_generation_retry import _inspect
 from personal_learning_app.quiz_generation_service import (
-    CALL_COMMIT_MARGIN_SECONDS,
-    SCRIPTED_CALL_TIMEOUT_SECONDS,
     _check_current_knowledge,
     _context,
+    generation_window,
 )
 from personal_learning_app.quiz_item_storage import (
     _check_date,
@@ -306,30 +304,46 @@ def finalize_blocked_generation(session: Session, job_id: UUID) -> GenerationFin
 
 
 def finalize_generation(
-    session: Session, claim: GenerationExecutionClaim
+    session: Session, claim: GenerationExecutionClaim, *, stop_reason=None
 ) -> GenerationFinalization:
-    """현재 점유자의 완료/시간 부족만 마감합니다. 오류 시 전체 rollback합니다."""
+    """진행 중인 호출이 없을 때만 마감합니다. 예산 보류는 같은 작업을 유지합니다."""
     require_transaction(session)
     with session.no_autoflush:
         control, daily, job, plan = _context(session, claim)
         result = _inspect(session, claim, job, plan)
-        window = timedelta(seconds=SCRIPTED_CALL_TIMEOUT_SECONDS + CALL_COMMIT_MARGIN_SECONDS)
+        window = generation_window(plan)
         due = max(_now(session), job.next_run_at, result.next_run_at or job.next_run_at)
         if result.action == "IN_PROGRESS" or (
-            result.action != "COMPLETE" and due + window <= daily.deadline_at
+            stop_reason is None
+            and result.action != "COMPLETE"
+            and due + window <= daily.deadline_at
         ):
             raise QuizStorageError("GENERATION_NOT_COMPLETE")
         item_ids, publication_plan = _check_drafts(session, claim, plan)
         now, lease = _now(session), job.lease_expires_at
+        if stop_reason == "BUDGET_UNAVAILABLE" and not item_ids:
+            session.execute(
+                update(QuizGenerationJob)
+                .where(QuizGenerationJob.id == job.id)
+                .values(status="BLOCKED_BY_BUDGET", execution_token=None, lease_expires_at=None)
+            )
+            session.execute(
+                update(DailySession)
+                .where(DailySession.id == daily.id)
+                .values(generation_status="BLOCKED_BY_BUDGET")
+            )
+            _check_date(session, daily)
+            if _now(session) >= lease:
+                raise QuizStorageError("EXECUTION_REPLACED")
+            return GenerationFinalization(job.id, daily.id, "BLOCKED_BY_BUDGET", (), None)
         completed = _store_completion(
             session,
             daily,
             job,
             item_ids,
             now,
-            empty_reason="GENERATION_EXHAUSTED"
-            if result.action == "COMPLETE"
-            else "GENERATION_DEADLINE",
+            empty_reason=stop_reason
+            or ("GENERATION_EXHAUSTED" if result.action == "COMPLETE" else "GENERATION_DEADLINE"),
         )
         # 쓰기 후에도 공개할 전체 근거와 날짜·기존 lease를 다시 검사합니다.
         if item_ids:

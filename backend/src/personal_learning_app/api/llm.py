@@ -17,8 +17,9 @@ from personal_learning_app.api.auth import (
     require_session_auth,
 )
 from personal_learning_app.auth import AuthError
-from personal_learning_app.learning_models import LlmPolicy
-from personal_learning_app.openai_client import openai_api_key
+from personal_learning_app.learning_models import LearningControl, LlmPolicy
+from personal_learning_app.llm_budget import budget_view
+from personal_learning_app.openai_client import execution_approved, openai_api_key
 from personal_learning_app.openai_request import Model, OpenAIPolicy, Purpose
 
 router = APIRouter(prefix="/api/v1/llm", dependencies=[Depends(require_session_auth)])
@@ -38,6 +39,18 @@ def _policy_view(row: dict | None, key_available: bool) -> dict:
     else:
         status = "CONFIGURED"
     return policy.model_dump() | {"status": status}
+
+
+@router.get("/budget")
+def get_budget(request: Request, database: ReadyDatabase) -> dict:
+    engine = database.engine.execution_options(isolation_level="REPEATABLE READ")
+    with Session(engine) as session, session.begin():
+        require_api_admin(request, session)
+        if request.query_params:
+            raise AuthError(422, "INVALID_INPUT", "조회 조건을 확인해 주세요.")
+        result = budget_view(session, session.get(LearningControl, 1))
+        require_api_admin(request, session)
+        return result | {"execution_approved": execution_approved()}
 
 
 @router.get("/policies")
