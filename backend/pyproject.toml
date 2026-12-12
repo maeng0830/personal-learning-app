@@ -9,6 +9,7 @@ description = "Local personal learning application"
 requires-python = ">=3.14,<3.15"
 dependencies = [
   "fastapi==0.165.0",
+  "httpx2==2.16.2",
   "uvicorn==0.54.0",
   "SQLAlchemy==2.1.9",
   "alembic==1.20.1",
@@ -19,7 +20,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest==9.2.0", "httpx2==2.16.2", "ruff==0.17.6", "playwright==1.65.2"]
+dev = ["pytest==9.2.0", "ruff==0.17.6", "playwright==1.65.2"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

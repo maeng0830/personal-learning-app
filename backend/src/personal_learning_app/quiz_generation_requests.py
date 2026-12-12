@@ -3,7 +3,6 @@
 import json
 from dataclasses import dataclass, field
 from datetime import timedelta
-from hashlib import sha256
 from uuid import UUID
 
 from sqlalchemy import insert, select, update
@@ -15,6 +14,7 @@ from personal_learning_app.learning_llm import (
     LearningLlmError,
     QuizGenerationRequest,
     SlotFailure,
+    request_hash,
     validate_slot_item,
 )
 from personal_learning_app.learning_models import (
@@ -90,17 +90,6 @@ def _last_attempt(session, request_id):
     )
 
 
-def _request_hash(request):
-    return sha256(
-        json.dumps(
-            request.model_dump(mode="json"),
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-    ).hexdigest()
-
-
 def _result(request, value):
     try:
         if isinstance(value, GenerationResult):
@@ -128,7 +117,7 @@ def _load_request(session, job_id, plan, request_id):
         selected = {s.slot_no: s for s in plan.slots}
         if (
             request.request_id != row.id
-            or row.input_hash != _request_hash(request)
+            or row.input_hash != request_hash(request)
             or request.prompt_version != plan.prompt_version
             or any(selected.get(s.slot_no) != s for s in request.slots)
         ):
@@ -226,7 +215,7 @@ def register_generation_request(
                 id=request_id,
                 job_id=job.id,
                 input_snapshot=request.model_dump(mode="json"),
-                input_hash=_request_hash(request),
+                input_hash=request_hash(request),
             )
         )
         session.execute(insert(GenerationRequestSlot), rounds)

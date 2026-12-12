@@ -962,3 +962,15 @@ fixture 등록 보완 후 `bash scripts/check-tests.sh tests/integration/test_br
 그다음 전체 재실행은 정적/형식·단위 657개 통과 후 통합 실행 중 SIGTERM으로 종료 코드 143이었습니다(`.local/test-results/pla-test-runtime-7dd0f71a631744f0ad0723e50766a770/summary.json`). 통합 보고서는 생성되지 않았으며 HTTP/DB 복구·백업/복원은 미실행입니다. Docker 이벤트에서 정리 과정의 신호 전달과 테스트 컨테이너 제거는 확인했지만 최초 SIGTERM 발신 원인은 확인하지 못했습니다. 전체 성공으로 기록하지 않고 테스트 프로젝트·볼륨을 정리한 뒤 같은 최종 코드로 재실행합니다.
 
 리뷰와 snapshot 보완을 포함한 최종 `bash scripts/check-runtime.sh`는 종료 코드 0, 총 720.576초입니다. 단위 657개·PostgreSQL 통합 1,352개가 실패·오류·skip 없이 통과했습니다. 신규 Chromium 루프 4개와 기존 회귀, Python 정적/형식·호스트 Python 3.10 호환·HTTP 기동·DB 중단/재연결·컨테이너 재생성·실제 백업/격리 복원·TTY 재개·복원 projection 게시·원본 DB 보존·잘린 restore rollback을 확인했습니다. 프론트엔드의 동일 입력 검증/빌드는 기존 캐시를 재사용했습니다. 통합 단계는 616.876초(pytest 610.32초), DB 재연결은 32.724초, 백업/복원은 47.258초입니다. 결과는 `.local/test-results/pla-test-runtime-046c8a2818ef4850821bf51bad1342d3/summary.json`이며 기준 revision `836296e` 위의 최종 미커밋 실행 코드입니다. 이후에는 이 검증 기록만 추가했습니다. 테스트 프로젝트·볼륨은 정리했습니다. 실제 Vault·유료 LLM/비용 정산·운영 배포·Windows/WSL 재기동·원격 CI는 미실행입니다.
+
+### OpenAI 출제·채점 구현체 검증
+
+2026-12-12, [Issue #98](https://github.com/maeng0830/personal-learning-app/issues/98)의 [5-1b 구현 경계](design/llm-execution.md#5-1b-구현-경계)를 가짜 키와 모의 HTTP로 검증했습니다. 신규 단위 테스트 48개에서 Luna·Sol의 요청과 단가, 채점 기준과 검증 발췌문 보존, 실행 설정·입력 불일치 차단, 결과 검증과 비용 미확정 구분, 전송 오류·거부·취소를 확인했습니다. 운영 앱과 worker에 연결하지 않았으며 키 등록이나 별도 운영 설정은 필요하지 않습니다. 실제 모델 접근·응답 호환성·품질·실비는 검증하지 않았습니다.
+
+첫 전체 검증은 단위·통합과 DB 재연결 통과 뒤 백업·복원 단계에서 종료 코드 1로 끝났습니다. 공통 요청 해시 함수를 옮긴 뒤 복원 검증 스크립트의 Python 문자열에 남아 있던 이전 import와 호출을 수정했습니다. 첫 결과는 `.local/test-results/pla-test-runtime-26343c65452a4641ad4ff66630a7a3a3/summary.json`입니다.
+
+수정 후 `bash scripts/check-runtime.sh`는 671.730초에 종료 코드 0으로 완료됐습니다. 단위 705개와 PostgreSQL 통합 1,352개가 실패·오류·건너뛰기 없이 통과했습니다. 정적·형식 검사, HTTP 기동·DB 재연결, 컨테이너 재생성, 백업·격리 복원·복원 후 학습 상태 재계산과 손상된 백업의 복원 실패 시 롤백을 확인했습니다. 최종 결과는 `.local/test-results/pla-test-runtime-eda3cbfa5bc34baea64c57c38c00abbf/summary.json`입니다.
+
+리뷰 후 회귀 사례 16개를 추가해 OpenAI 단위 테스트는 총 64개입니다. 중간 메시지와 최종 답변 구분·명시적 거부 우선 처리, 일시적인 속도 제한과 영구적인 한도 오류 구분, 본문 수신 실패 시 HTTP 상태·요청 ID 보존, 모델 출력 문자열 오류 시 정상 사용량 보존을 확인했습니다. 공통 JSON 입력을 사용하는 기존 지식·학습 검증을 포함해 관련 단위 테스트 342개를 통과했습니다.
+
+리뷰 반영 후 첫 전체 검증은 단위·통합·HTTP 기동 통과 뒤 DB 재시작 대기 중 종료 코드 143으로 중단됐습니다. 종료 신호의 출처는 확인하지 못했습니다(`.local/test-results/pla-test-runtime-83ab70f5f2b14d2f820cbec0c1c30042/summary.json`). 동일한 실행 코드로 `bash scripts/check-runtime.sh`를 다시 실행해 680.279초에 종료 코드 0으로 완료했습니다. 단위 721개·통합 1,352개가 실패·오류·건너뛰기 없이 통과했고 DB 재연결·백업·격리 복원·손상된 백업의 복원 실패 시 롤백과 테스트 자원 정리를 확인했습니다. 최종 결과는 `.local/test-results/pla-test-runtime-c94cec1f17544c2f94536dbb5a3b03d4/summary.json`입니다.

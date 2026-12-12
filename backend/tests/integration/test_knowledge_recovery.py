@@ -36,7 +36,7 @@ from personal_learning_app.knowledge_models import (
 )
 from personal_learning_app.learning import LearningObservation, replay_learning
 from personal_learning_app.learning_event_storage import _record_learning_event
-from personal_learning_app.learning_llm import GenerationResult, validate_slot_item
+from personal_learning_app.learning_llm import GenerationResult, request_hash, validate_slot_item
 from personal_learning_app.learning_models import (
     Base,
     DailySession,
@@ -58,7 +58,6 @@ from personal_learning_app.learning_projection_storage import replace_learning_p
 from personal_learning_app.quiz import session_window
 from personal_learning_app.quiz_generation_execution import GenerationExecutionClaim
 from personal_learning_app.quiz_generation_requests import (
-    _request_hash,
     begin_generation_attempt,
     finish_generation_attempt,
     register_generation_request,
@@ -385,7 +384,7 @@ def seed_restore_data(
                         id=UUID(int=10001),
                         job_id=grading.id,
                         request_id=request.request_id,
-                        input_hash=_request_hash(request),
+                        input_hash=request_hash(request),
                         attempt_no=1,
                         execution_token=grading.execution_token,
                         recovery_epoch=grading.recovery_epoch,

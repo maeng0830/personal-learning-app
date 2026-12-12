@@ -1,0 +1,97 @@
+"""한 시도에 한 번만 전송합니다. 앱 실행기·예산 승인과의 연결은 별도입니다."""
+
+import asyncio
+import os
+import re
+import ssl
+
+import httpx2
+
+from personal_learning_app.learning_llm import (
+    LearningLlmError,
+    QuizGenerationRequest,
+    SubjectiveGradingRequest,
+)
+from personal_learning_app.openai_request import OpenAICall, Request, prepare_call
+from personal_learning_app.openai_response import (
+    MAX_RESPONSE_BYTES,
+    OpenAIAttempt,
+    OpenAIError,
+    OpenAIGeneration,
+    OpenAIGrading,
+    parse_response,
+    response_error,
+)
+
+
+class OpenAILearningLlmClient:
+    def __init__(self, call: OpenAICall, *, transport: httpx2.AsyncBaseTransport | None = None):
+        self._call = call
+        self._transport = transport
+
+    async def generate_quiz(self, request: QuizGenerationRequest) -> OpenAIGeneration:
+        if not isinstance(request, QuizGenerationRequest):
+            raise LearningLlmError("UNEXPECTED_REQUEST")
+        return await self._execute(request)
+
+    async def grade_subjective(self, request: SubjectiveGradingRequest) -> OpenAIGrading:
+        if not isinstance(request, SubjectiveGradingRequest):
+            raise LearningLlmError("UNEXPECTED_REQUEST")
+        return await self._execute(request)
+
+    async def _execute(self, request: Request):
+        call, body = prepare_call(
+            self._call.policy, request, input_token_bound=self._call.input_token_bound
+        )
+        if call != self._call:
+            raise LearningLlmError("UNEXPECTED_REQUEST")
+        key = os.environ.get("OPENAI_API_KEY", "")
+        if not re.fullmatch(r"[!-~]+", key):
+            raise LearningLlmError("NOT_CONFIGURED")
+        attempt = OpenAIAttempt()
+        headers = {}
+        try:
+            async with asyncio.timeout(call.policy.timeout_seconds), self._client() as client:
+                async with client.stream(
+                    "POST",
+                    "https://api.openai.com/v1/responses",
+                    headers={
+                        "Authorization": f"Bearer {key}",
+                        "Content-Type": "application/json",
+                        "Accept-Encoding": "identity",
+                    },
+                    content=body,
+                ) as response:
+                    headers = response.headers
+                    attempt = OpenAIAttempt.from_headers(response.status_code, headers)
+                    if headers.get("content-encoding", "identity").lower() != "identity":
+                        raise response_error(attempt, headers)
+                    raw = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        if len(raw) + len(chunk) > MAX_RESPONSE_BYTES:
+                            raise response_error(attempt, headers, fallback="OUTPUT_TOO_LARGE")
+                        raw.extend(chunk)
+                    return parse_response(call, request, attempt, headers, bytes(raw))
+        except TimeoutError, httpx2.TimeoutException:
+            failure = "TIMEOUT"
+        except (httpx2.NetworkError, httpx2.RemoteProtocolError, OSError) as exc:
+            failure = (
+                "PERMANENT_ERROR"
+                if isinstance(exc, ssl.SSLError) or isinstance(exc.__cause__, ssl.SSLError)
+                else "TRANSIENT_ERROR"
+            )
+        except httpx2.HTTPError:
+            failure = "PERMANENT_ERROR"
+        # 전송 예외에는 인증 헤더와 요청이 포함될 수 있어 예외 체인도 연결하지 않습니다.
+        if attempt.http_status is not None:
+            raise response_error(attempt, headers, fallback=failure)
+        raise OpenAIError(failure, attempt)
+
+    def _client(self) -> httpx2.AsyncClient:
+        transport = self._transport or httpx2.AsyncHTTPTransport(retries=0, trust_env=False)
+        return httpx2.AsyncClient(
+            transport=transport,
+            follow_redirects=False,
+            trust_env=False,
+            timeout=self._call.policy.timeout_seconds,
+        )

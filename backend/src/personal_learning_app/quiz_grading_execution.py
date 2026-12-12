@@ -14,10 +14,11 @@ from personal_learning_app.knowledge_eligibility import lock_knowledge_state
 from personal_learning_app.learning_llm import (
     GradingResult,
     LearningLlmError,
+    request_hash,
     validate_grading_result,
 )
 from personal_learning_app.learning_models import GradingAttempt, GradingJob
-from personal_learning_app.quiz_generation_requests import RETRYABLE_ERRORS, _request_hash
+from personal_learning_app.quiz_generation_requests import RETRYABLE_ERRORS
 from personal_learning_app.quiz_generation_service import (
     CALL_COMMIT_MARGIN_SECONDS,
     SCRIPTED_CALL_TIMEOUT_SECONDS,
@@ -102,7 +103,7 @@ def _last_attempt(session, job, plan):
         .execution_options(populate_existing=True)
     )
     if row is not None and (
-        row.request_id != plan.request.request_id or row.input_hash != _request_hash(plan.request)
+        row.request_id != plan.request.request_id or row.input_hash != request_hash(plan.request)
     ):
         raise QuizStorageError("GRADING_PLAN_INVALID")
     return row
@@ -188,7 +189,7 @@ def _prepare(engine, claim, attempt_id, settings, client, allowed):
                 id=attempt_id,
                 job_id=job.id,
                 request_id=plan.request.request_id,
-                input_hash=_request_hash(plan.request),
+                input_hash=request_hash(plan.request),
                 attempt_no=number,
                 execution_token=claim.execution_token,
                 recovery_epoch=claim.recovery_epoch,
