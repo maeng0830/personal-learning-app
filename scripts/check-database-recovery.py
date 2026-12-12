@@ -317,10 +317,10 @@ assert {row["status"] for row in before["learning_replay_jobs"]} == {"SUCCEEDED"
 command = [sys.executable, "-m", "personal_learning_app.recovery"]
 for _ in range(2):
     status, transcript = terminal(["prepare-restore"],
-        [("RESTORE를 입력하세요: ", "RESTORE")], command=command)
+        [("RESTORE를 입력하세요: ", "RESTORE"), ("YYYY-MM) > ", "2026-01")], command=command)
     assert status == 0 and "복원 준비 완료" in transcript
     after = helpers["database_state"](database.engine)
-    helpers["assert_prepared_preserves_data"](before, after)
+    helpers["assert_prepared_preserves_data"](before, after, backup_month="2026-01")
     for original in before["learning_replay_jobs"]:
         restored = next(row for row in after["learning_replay_jobs"] if row["id"] == original["id"])
         if original["status"] == "SUCCEEDED":

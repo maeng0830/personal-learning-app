@@ -8,7 +8,7 @@ from typing import get_args
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy import and_, func, or_, select, text, true, union_all
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -23,8 +23,11 @@ from personal_learning_app.learning_models import (
     GenerationRequest,
     GradingAttempt,
     GradingJob,
+    LlmAttemptCheck,
     LlmBudgetMonth,
     LlmCostEvent,
+    LlmMonthCheck,
+    LlmReconciliation,
     LlmReservation,
     QuizGenerationJob,
 )
@@ -43,27 +46,80 @@ from personal_learning_app.quiz_storage import QuizStorageError, _lock_control, 
 SEOUL = ZoneInfo("Asia/Seoul")
 
 
+def _attempt_costs():
+    key = LlmReservation.attempt_id
+    # 0은 미확정 대조, 양수는 해당 회차까지 검토한 금액입니다.
+    latest = (
+        select(LlmAttemptCheck.amount_usd)
+        .where(LlmAttemptCheck.attempt_id == key)
+        .order_by(LlmAttemptCheck.review_no.desc())
+        .limit(1)
+        .lateral()
+    )
+    return (
+        select(
+            key,
+            LlmReservation.month,
+            LlmReservation.reserved_at,
+            func.coalesce(
+                latest.c.amount_usd, LlmCostEvent.amount_usd, LlmReservation.reserved_usd
+            ).label("amount"),
+            (latest.c.amount_usd.is_(None) & LlmCostEvent.amount_usd.is_(None)).label("pending"),
+        )
+        .select_from(LlmReservation)
+        .outerjoin(
+            LlmCostEvent, and_(LlmCostEvent.attempt_id == key, LlmCostEvent.status == "SETTLED")
+        )
+        .outerjoin(latest, true())
+    )
+
+
+def _monthly_costs():
+    # 시도와 여러 차례의 월별 조정을 직접 조인하면 금액이 중복됩니다.
+    attempts = _attempt_costs().subquery()
+    entries = union_all(
+        select(attempts.c.month, attempts.c.amount),
+        select(LlmMonthCheck.month, LlmMonthCheck.verified_usd - LlmMonthCheck.known_usd),
+    ).subquery()
+    return select(entries.c.month, func.sum(entries.c.amount).label("amount")).group_by(
+        entries.c.month
+    )
+
+
 def committed_cost(session: Session, month: date) -> Decimal:
-    """해당 월 1일을 기준으로 확정액과 아직 점유 중인 예약을 한 번씩 합산합니다."""
+    """시도별 비용에 백업에 없는 월별 차액만 합산합니다."""
     if month.day != 1:
         raise ValueError("Expected month start")
+    totals = _monthly_costs().subquery()
     with session.no_autoflush:
-        return session.scalar(
-            select(
-                func.coalesce(
-                    func.sum(func.coalesce(LlmCostEvent.amount_usd, LlmReservation.reserved_usd)), 0
-                )
-            )
-            .select_from(LlmReservation)
-            .outerjoin(
-                LlmCostEvent,
-                and_(
-                    LlmCostEvent.attempt_id == LlmReservation.attempt_id,
-                    LlmCostEvent.status == "SETTLED",
-                ),
-            )
-            .where(LlmReservation.month == month)
+        amount = session.scalar(select(totals.c.amount).where(totals.c.month == month))
+        return Decimal(0) if amount is None else amount
+
+
+def _restore_pending(session, epoch):
+    return (
+        epoch is not None
+        and session.scalar(
+            select(LlmReconciliation.id).where(LlmReconciliation.recovery_epoch == epoch)
         )
+        is None
+    )
+
+
+def _open_reviews():
+    return (
+        select(LlmCostEvent.attempt_id, func.max(LlmCostEvent.occurrence))
+        .where(
+            LlmCostEvent.status == "REVIEW",
+            ~select(LlmAttemptCheck.attempt_id)
+            .where(
+                LlmAttemptCheck.attempt_id == LlmCostEvent.attempt_id,
+                LlmAttemptCheck.review_no >= LlmCostEvent.occurrence,
+            )
+            .exists(),
+        )
+        .group_by(LlmCostEvent.attempt_id)
+    )
 
 
 def _lock_ledger(session):
@@ -122,11 +178,9 @@ def reserve_call(
             ):
                 raise QuizStorageError("RESERVATION_CONFLICT")
             return None
-        if control.recovery_required or control.recovery_epoch is not None:
+        if control.recovery_required or _restore_pending(session, control.recovery_epoch):
             raise QuizStorageError("COST_RECONCILIATION_REQUIRED")
-        if session.scalar(
-            select(LlmCostEvent.attempt_id).where(LlmCostEvent.status == "REVIEW").limit(1)
-        ):
+        if session.scalar(_open_reviews().limit(1)):
             raise QuizStorageError("COST_RECONCILIATION_REQUIRED")
 
         generation = policy.purpose == "QUIZ_GENERATION"
@@ -234,11 +288,25 @@ def record_cost(
         events = session.scalars(
             select(LlmCostEvent).where(LlmCostEvent.attempt_id == attempt_id)
         ).all()
+        # 과거 응답 재전송은 이후 대조액이 달라졌어도 원래 판정을 반환합니다.
         for event in events:
-            if event.status == decision.status:
-                if event.receipt != data or event.error_code != error_code:
-                    raise QuizStorageError("SETTLEMENT_CONFLICT")
+            if event.receipt == data and event.error_code == error_code:
                 return CostDecision(event.status, event.amount_usd)
+        if decision.status == "SETTLED":
+            manual = session.scalar(
+                select(LlmAttemptCheck.amount_usd)
+                .where(LlmAttemptCheck.attempt_id == attempt_id)
+                .order_by(LlmAttemptCheck.review_no.desc())
+                .limit(1)
+            )
+            if manual is not None and decision.amount != manual:
+                decision = CostDecision("REVIEW")
+        occurrence = 1
+        if decision.status == "REVIEW":
+            # 추가 과금 이상도 같은 제어 행 잠금 아래에서 순서대로 기록합니다.
+            occurrence += max((e.occurrence for e in events if e.status == "REVIEW"), default=0)
+        elif any(event.status == decision.status for event in events):
+            raise QuizStorageError("SETTLEMENT_CONFLICT")
         for event in events:
             if any(
                 event.receipt[key] is not None and event.receipt[key] != data[key]
@@ -255,6 +323,7 @@ def record_cost(
             insert(LlmCostEvent).values(
                 attempt_id=attempt_id,
                 status=decision.status,
+                occurrence=occurrence,
                 amount_usd=decision.amount,
                 receipt=data,
                 error_code=error_code,
