@@ -77,7 +77,7 @@ def list_issues(request: Request, database: ReadyDatabase, status: str | None = 
         require_api_admin(request, session)
         query = select(ReviewIssue).order_by(ReviewIssue.scope_key, ReviewIssue.issue_id)
         if status is not None:
-            if status not in {"OPEN", "DEFERRED", "DISPUTED", "APPROVED"}:
+            if status not in {"OPEN", "DEFERRED", "DISPUTED", "APPROVED", "CONFLICT", "RESOLVED"}:
                 raise KnowledgeImportError("INVALID_INPUT")
             query = query.where(ReviewIssue.status == status)
         return {"issues": [_summary(issue) for issue in session.scalars(query)]}

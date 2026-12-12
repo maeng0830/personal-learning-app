@@ -362,7 +362,8 @@ class ReviewIssue(Base):
         ),
         CheckConstraint("version > 0 AND revision > 0", name="review_issue_versions"),
         CheckConstraint(
-            "status IN ('OPEN','DEFERRED','DISPUTED','APPROVED')", name="review_issue_status"
+            "status IN ('OPEN','DEFERRED','DISPUTED','APPROVED','CONFLICT','RESOLVED')",
+            name="review_issue_status",
         ),
     )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
@@ -405,7 +406,8 @@ class ReviewDecision(Base):
         UniqueConstraint("issue_id", "revision", "action", name="review_decision_once"),
         CheckConstraint(
             "version > 0 AND ((action = 'APPROVE' AND request_id IS NOT NULL "
-            "AND request_status IS NOT NULL AND request_status = 'PENDING_EXECUTION') "
+            "AND request_status IS NOT NULL AND request_status IN ('PENDING_EXECUTION',"
+            "'APPLYING','SYNCING','FAILED_CONFLICT','FAILED_RETRYABLE','COMPLETED')) "
             "OR (action IN ('DEFER','DISPUTE') AND request_id IS NULL AND request_status IS NULL))",
             name="review_request_state",
         ),
@@ -421,3 +423,25 @@ class ReviewDecision(Base):
     request_id: Mapped[UUID | None] = mapped_column(Uuid, unique=True)
     request_status: Mapped[str | None] = mapped_column(Text)
     decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CorrectionResult(Base):
+    __tablename__ = "correction_results"
+    __table_args__ = (
+        CheckConstraint(
+            "sequence > 0 AND manifest_hash ~ '^[0-9a-f]{64}$'", name="correction_result_integrity"
+        ),
+    )
+    request_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("review_decisions.request_id"), primary_key=True
+    )
+    sequence: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    manifest_id: Mapped[str] = mapped_column(Text, unique=True)
+    manifest_hash: Mapped[str] = mapped_column(Text)
+    data: Mapped[dict] = mapped_column(JSONB)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    confirmed_import_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("knowledge_imports.id")
+    )
