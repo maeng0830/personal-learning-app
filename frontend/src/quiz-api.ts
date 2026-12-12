@@ -47,6 +47,9 @@ export type LearningSummary = {
 }
 
 const reasons: Record<string, string> = {
+  CONFIGURATION_CONFLICT: '다른 화면에서 먼저 저장했습니다. 입력을 확인한 후 최신 설정을 불러와 주세요.',
+  PRICE_UNAVAILABLE: '등록 단가를 확인할 수 없습니다. 사용 가능한 모델을 다시 확인해 주세요.',
+  KEY_UNAVAILABLE: '서버의 OpenAI 키 설정을 확인해 주세요.',
   NOT_CONFIGURED: '문제 생성과 채점 설정이 아직 준비되지 않았습니다.',
   BUDGET_UNAVAILABLE: '이번 달에 사용할 수 있는 채점·생성 예산이 부족합니다.',
   NO_ELIGIBLE_UNITS: '현재 출제할 수 있는 검증된 학습 내용이 없습니다.',
@@ -124,10 +127,10 @@ export function postQuiz(path: string, csrf: string, body: object) {
     'Content-Type': 'application/json', 'X-CSRF-Token': csrf,
   }, body: JSON.stringify(body) })
 }
-function object(value: unknown): value is Record<string, unknown> {
+export function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
-function required(condition: boolean): asserts condition {
+export function required(condition: boolean): asserts condition {
   if (!condition) throw new Error('응답 형식을 확인하지 못했습니다. 다시 조회해 주세요.')
 }
 function strings(value: unknown): value is string[] {

@@ -121,6 +121,8 @@ def test_result_directory_rejects_unsafe_existing_parent(runner, unsafe):
         "origin",
         "export",
         "secret",
+        "app_key",
+        "db_key",
         "volume",
         "external",
     ],
@@ -145,6 +147,8 @@ def test_unsafe_compose_configuration_never_reaches_build_or_cleanup(
         app["volumes"][0]["source"] = "/private-vault"
     elif unsafe == "secret":
         app["environment"]["POSTGRES_PASSWORD"] = "private-secret"
+    elif unsafe in {"app_key", "db_key"}:
+        (app if unsafe == "app_key" else db)["environment"]["OPENAI_API_KEY"] = "private-secret"
     elif unsafe == "volume":
         value["volumes"]["db-data"]["name"] = "production-data"
     else:

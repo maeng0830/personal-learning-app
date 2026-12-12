@@ -27,6 +27,27 @@ from sqlalchemy.orm import Mapped, mapped_column
 from personal_learning_app.knowledge_models import Base
 
 
+class LlmPolicy(Base):
+    __tablename__ = "llm_policies"
+    __table_args__ = (
+        CheckConstraint(
+            "purpose IN ('QUIZ_GENERATION','SUBJECTIVE_GRADING')", name="llm_policies_purpose"
+        ),
+        CheckConstraint("provider = 'OPENAI'", name="llm_policies_provider"),
+        CheckConstraint("length(model) BETWEEN 1 AND 128", name="llm_policies_model"),
+        CheckConstraint("max_output_tokens BETWEEN 16 AND 128000", name="llm_policies_output"),
+        CheckConstraint("timeout_seconds > 0", name="llm_policies_timeout"),
+        CheckConstraint("version > 0", name="llm_policies_version"),
+    )
+
+    purpose: Mapped[str] = mapped_column(Text, primary_key=True)
+    provider: Mapped[str] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(Text)
+    max_output_tokens: Mapped[int] = mapped_column(Integer)
+    timeout_seconds: Mapped[int] = mapped_column(Integer)
+    version: Mapped[int] = mapped_column(Integer)
+
+
 class LearningUnit(Base):
     __tablename__ = "learning_units"
     __table_args__ = (

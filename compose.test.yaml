@@ -1,5 +1,7 @@
 services:
   app:
+    environment:
+      OPENAI_API_KEY: ""
     build:
       target: test
     ports: !override

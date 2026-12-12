@@ -24,6 +24,11 @@ from personal_learning_app.openai_response import (
 )
 
 
+def openai_api_key() -> str | None:
+    key = os.environ.get("OPENAI_API_KEY", "")
+    return key if re.fullmatch(r"[!-~]+", key) else None
+
+
 class OpenAILearningLlmClient:
     def __init__(self, call: OpenAICall, *, transport: httpx2.AsyncBaseTransport | None = None):
         self._call = call
@@ -45,8 +50,8 @@ class OpenAILearningLlmClient:
         )
         if call != self._call:
             raise LearningLlmError("UNEXPECTED_REQUEST")
-        key = os.environ.get("OPENAI_API_KEY", "")
-        if not re.fullmatch(r"[!-~]+", key):
+        key = openai_api_key()
+        if key is None:
             raise LearningLlmError("NOT_CONFIGURED")
         attempt = OpenAIAttempt()
         headers = {}
