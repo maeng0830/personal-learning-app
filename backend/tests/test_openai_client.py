@@ -25,9 +25,12 @@ from personal_learning_app.learning_llm import (
 from personal_learning_app.openai_client import OpenAILearningLlmClient
 from personal_learning_app.openai_request import (
     PRICES,
+    InputCount,
     OpenAICall,
     OpenAIPolicy,
     freeze_call,
+    input_count_body,
+    prepare_call,
 )
 from personal_learning_app.openai_response import MAX_RESPONSE_BYTES, OpenAIError
 from personal_learning_app.quiz_generation_service import check_scripted_permission
@@ -62,6 +65,39 @@ def snapshot(request, model=LUNA):
         max_output_tokens=4096,
     )
     return freeze_call(policy, request, input_token_bound=8000)
+
+
+@pytest.mark.parametrize("factory", [quiz, grade])
+def test_count_request_preserves_model_instructions_schema_and_only_projected_input(factory):
+    request = factory()
+    policy = snapshot(request).policy
+    raw = input_count_body(policy, request)
+    count = InputCount.from_response(
+        raw, b'{"object":"response.input_tokens","input_tokens":272000}'
+    )
+    assert count.body_hash == sha256(raw).hexdigest()
+    call, body = prepare_call(policy, request, input_token_bound=count.tokens)
+    assert call.input_token_bound == 272000
+    full = json.loads(body)
+    assert json.loads(raw) == {
+        key: full[key] for key in ("model", "instructions", "text", "input", "truncation")
+    }
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"input_tokens":12}',
+        b'{"object":"response.input_tokens","input_tokens":true}',
+        b'{"object":"response.input_tokens","input_tokens":0}',
+        b'{"object":"response.input_tokens","input_tokens":272001}',
+        b'{"object":"response.input_tokens","input_tokens":1,"input_tokens":2}',
+        b'{"object":"response.input_tokens","input_tokens":1,"error":"private"}',
+    ],
+)
+def test_missing_or_unsupported_counts_never_fall_back_to_an_estimate(raw):
+    with pytest.raises(LearningLlmError, match="INVALID_OUTPUT"):
+        InputCount.from_response(b"{}", raw)
 
 
 def document(output=None, model=LUNA):

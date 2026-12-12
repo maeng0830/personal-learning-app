@@ -27,7 +27,8 @@ MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 
 class OpenAIUsage(LlmModel):
-    totals: TokenUsage | None
+    input_tokens: int | None
+    output_tokens: int | None
     cached_tokens: int | None
     cache_write_tokens: int | None
     ttl_30m_tokens: int | None
@@ -35,6 +36,12 @@ class OpenAIUsage(LlmModel):
     reasoning_tokens: int | None
     total_tokens: int | None
     consistent: bool
+
+    @property
+    def totals(self) -> TokenUsage | None:
+        if self.input_tokens is None or self.output_tokens is None:
+            return None
+        return TokenUsage(input_tokens=self.input_tokens, output_tokens=self.output_tokens)
 
 
 class OpenAIAttempt(LlmModel):
@@ -87,11 +94,9 @@ def _usage(raw) -> OpenAIUsage | None:
     long = _count(ttl.get("ttl_12h_tokens"))
     output_details = _object(raw.get("output_tokens_details"))
     reasoning = _count(output_details.get("reasoning_tokens"))
-    totals = None
-    if inputs is not None and outputs is not None:
-        totals = TokenUsage(input_tokens=inputs, output_tokens=outputs)
     consistent = (
-        totals is not None
+        inputs is not None
+        and outputs is not None
         and reads is not None
         and writes is not None
         and reads + writes <= inputs
@@ -105,7 +110,8 @@ def _usage(raw) -> OpenAIUsage | None:
         and ("cache_write_tokens_details" not in details or (short == writes and long == 0))
     )
     return OpenAIUsage(
-        totals=totals,
+        input_tokens=inputs,
+        output_tokens=outputs,
         cached_tokens=reads,
         cache_write_tokens=writes,
         ttl_30m_tokens=short,

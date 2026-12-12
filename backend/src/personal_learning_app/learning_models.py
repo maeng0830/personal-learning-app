@@ -1,6 +1,7 @@
 """학습 identity와 퀴즈 세션·생성 작업을 같은 ORM metadata에 등록합니다."""
 
 from datetime import date, datetime
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import (
@@ -14,6 +15,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    Numeric,
     SmallInteger,
     Text,
     UniqueConstraint,
@@ -750,3 +752,68 @@ class LearningReplayJob(Base):
     recovery_heads: Mapped[list | None] = mapped_column(JSONB(none_as_null=True))
     closed_reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class LlmBudgetMonth(Base):
+    __tablename__ = "llm_budget_months"
+    __table_args__ = (
+        CheckConstraint("isfinite(month) AND EXTRACT(DAY FROM month)=1", name="budget_month_start"),
+    )
+
+    month: Mapped[date] = mapped_column(Date, primary_key=True)
+
+
+class LlmReservation(Base):
+    __tablename__ = "llm_reservations"
+    __table_args__ = (
+        CheckConstraint(
+            "num_nonnulls(generation_attempt_id, grading_attempt_id)=1 AND "
+            "attempt_id=coalesce(generation_attempt_id, grading_attempt_id)",
+            name="reservation_attempt",
+        ),
+        CheckConstraint(
+            "isfinite(reserved_at) AND "
+            "month=date_trunc('month', reserved_at AT TIME ZONE 'Asia/Seoul')::date",
+            name="reservation_month",
+        ),
+        CheckConstraint("reserved_usd > 0 AND reserved_usd <= 10", name="reservation_amount"),
+        CheckConstraint(
+            "COALESCE(jsonb_typeof(call_snapshot)='object' AND "
+            "call_snapshot #>> '{policy,purpose}' = CASE WHEN generation_attempt_id IS NOT NULL "
+            "THEN 'QUIZ_GENERATION' ELSE 'SUBJECTIVE_GRADING' END, false)",
+            name="reservation_purpose",
+        ),
+        CheckConstraint("count_hash ~ '^[0-9a-f]{64}$'", name="reservation_count_hash"),
+        Index("llm_reservation_month", "month"),
+    )
+
+    attempt_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    generation_attempt_id: Mapped[UUID | None] = mapped_column(ForeignKey("generation_attempts.id"))
+    grading_attempt_id: Mapped[UUID | None] = mapped_column(ForeignKey("grading_attempts.id"))
+    month: Mapped[date] = mapped_column(ForeignKey("llm_budget_months.month"))
+    reserved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reserved_usd: Mapped[Decimal] = mapped_column(Numeric(20, 9))
+    call_snapshot: Mapped[dict] = mapped_column(JSONB)
+    count_hash: Mapped[str] = mapped_column(Text)
+
+
+class LlmCostEvent(Base):
+    __tablename__ = "llm_cost_events"
+    __table_args__ = (
+        CheckConstraint(
+            "(status='SETTLED' AND amount_usd IS NOT NULL AND amount_usd >= 0 AND "
+            "amount_usd <= 10) OR (status IN ('UNCONFIRMED','REVIEW') AND amount_usd IS NULL)",
+            name="cost_event_state",
+        ),
+        CheckConstraint("jsonb_typeof(receipt)='object'", name="cost_event_receipt"),
+        CheckConstraint("isfinite(recorded_at)", name="cost_event_time"),
+    )
+
+    attempt_id: Mapped[UUID] = mapped_column(
+        ForeignKey("llm_reservations.attempt_id"), primary_key=True
+    )
+    status: Mapped[str] = mapped_column(Text, primary_key=True)
+    amount_usd: Mapped[Decimal | None] = mapped_column(Numeric(20, 9))
+    receipt: Mapped[dict] = mapped_column(JSONB)
+    error_code: Mapped[str | None] = mapped_column(Text)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
