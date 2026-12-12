@@ -47,6 +47,13 @@ export type LearningSummary = {
 }
 
 const reasons: Record<string, string> = {
+  REVIEW_NOT_FOUND: '해당 이슈를 찾을 수 없습니다. 검토함 목록을 다시 확인해 주세요.',
+  REVIEW_SOURCE_CHANGED: '최신 지식과 차단 이슈를 확인할 수 없습니다. 동기화와 복원 상태를 확인해 주세요.',
+  REVIEW_CONFLICT: '검토 상태가 변경됐습니다. 최신 수정안과 결정 이력을 확인해 주세요.',
+  MANIFEST_CONFLICT: '이미 다른 내용으로 등록한 파일 ID입니다.',
+  REVISION_CONFLICT: '이미 등록된 버전과 같거나 더 오래된 수정안입니다.',
+  SCOPE_DISABLED: '비활성화된 지식 범위입니다.',
+  SCOPE_NOT_FOUND: '등록된 지식 범위를 찾지 못했습니다.',
   CONFIGURATION_CONFLICT: '다른 화면에서 먼저 저장했습니다. 입력을 확인한 후 최신 설정을 불러와 주세요.',
   PRICE_UNAVAILABLE: '등록 단가를 확인할 수 없습니다. 사용 가능한 모델을 다시 확인해 주세요.',
   KEY_UNAVAILABLE: '서버의 OpenAI 키 설정을 확인해 주세요.',
