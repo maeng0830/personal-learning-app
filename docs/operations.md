@@ -95,6 +95,15 @@ docker compose exec app python -m personal_learning_app.admin reset-password
 - 허용 후 기존 실행 대기 작업은 재개될 수 있습니다. 새 출제는 실제 오늘 화면 진입 시 생성 POST로 시작합니다. 기동이나 설정 저장, 조회만으로 새 세션을 만들지 않습니다. 계산 실패는 자동 재전송하지 않으며, 출제는 공개 가능한 문항만 남기거나 당일 종료하고 채점은 답변을 보존해 최종 미채점으로 표시합니다.
 - **이번 달 공용 예산**에서 서울 기준 월 한도 USD 10, 확정·조정액, 미확정 예약과 잔액을 확인합니다. 미확정 예약도 잔액에서 차감합니다. 비용 대조 안내가 보이면 아래 복원 비용 확인 절차를 따릅니다. 잔액이 양수여도 호출 상한을 예약할 수 없으면 전송을 보류합니다.
 
+### 검토 파일과 승인 요청
+
+[검토함과 정정 연동 설계](design/correction.md)의 관리자 API는 `0022_review_requests` 적용 후 사용할 수 있습니다. 검토 이력을 가진 DB는 이전 버전으로 내릴 수 없으므로 업데이트 전에 백업합니다. 관리 화면과 외부 전달은 아직 제공하지 않습니다.
+
+1. 등록한 범위의 최신 FULL에 오류 의심 Claim과 차단 이슈 ID를 먼저 반영합니다. 검토 파일은 같은 범위의 `reviews/`에 메타데이터와 함께 게시합니다.
+2. 관리자 세션과 Origin·CSRF 검증을 거쳐 `POST /api/v1/knowledge/review-imports`에 파일의 `manifest_id`만 보냅니다. 기존 import 토큰은 사용할 수 없습니다. `REVIEW_SOURCE_CHANGED`가 발생하면 FULL 반영 상태와 대상 snapshot·내용·차단 ID를 점검한 뒤 다시 요청합니다.
+3. `GET /api/v1/knowledge/issues/{id}`에서 원문·교체 문구·근거·현재 버전을 확인합니다. 승인 시 해당 버전과 두 hash를 제출합니다. 충돌하면 새 제안을 검토합니다. 기존 승인을 보정해 재사용하지 않습니다.
+4. 응답이 유실되면 상세 이력에서 요청 ID를 확인하고 `GET /api/v1/knowledge/corrections/{request_id}`를 조회합니다. `PENDING_EXECUTION`은 원본 변경을 기다리는 상태입니다. 이 단계에서 앱은 노트를 수정하거나 차단을 해제하지 않습니다.
+
 ### scope 관리 API
 
 현재 코드의 scope 관리 API는 `GET/POST /api/v1/knowledge/scopes`, `PATCH /api/v1/knowledge/scopes/{scope_key}`입니다. [요청·응답 계약](design/knowledge-sync.md)에 따라 관리자 세션으로 호출하며 변경 요청에는 정확한 Origin·CSRF 헤더와 JSON이 필요합니다. 관리 UI는 아직 제공하지 않습니다. Cookie·CSRF·Authorization을 명령행·로그·공유 자료에 넣지 않습니다.
@@ -419,6 +428,15 @@ WSL과 Windows PowerShell에서 `/`, `/health/live`, `/health/ready`, `/api/v1/a
 새 PostgreSQL 테스트는 migration과 전체 metadata의 일치·기존 인증 데이터 보존, 전체/빈 FULL·중복·역순·같은 ID/hash 및 revision 충돌, Vault별 identity·scope 소유권 경쟁/이동, 불변 출처·검증·차단 보존을 확인했습니다. 불변 이력 7개 테이블의 수정/삭제 거부, 같은 FULL 밖 출처 FK 거부, SAVEPOINT 내부 DB 실패의 전체 rollback, 파일 검사 중 DB 연결 미사용, 점유 만료·회수·늦은 결과·설정 변경과 캐시된 ORM 상태의 재확인도 포함합니다.
 
 이 실행의 백업·복원은 새 스키마와 기존 인증·가짜 업무 데이터의 복원을 확인한 것입니다. 지식 스냅샷 행을 담은 복원과 실행자 토큰 폐기·전체 scope 차단·최신 FULL 재동기화 준비 기능은 아직 검증하지 않았습니다. 3단계의 복원 준비 계약은 해당 기능 구현과 함께 확장해야 하며, 비밀번호 재설정만으로 지식의 최신성을 보장하지 않습니다. 실제 Vault·LLM·Windows 실사용 검증과 운영 앱 업데이트·운영 DB migration은 수행하지 않았습니다.
+
+### 검토 파일과 승인 요청
+
+[검토함과 정정 연동 설계](design/correction.md)의 관리자 API는 `0022_review_requests` 적용 후 사용할 수 있습니다. 검토 이력을 가진 DB는 이전 버전으로 내릴 수 없으므로 업데이트 전에 백업합니다. 관리 화면과 외부 전달은 아직 제공하지 않습니다.
+
+1. 등록한 범위의 최신 FULL에 오류 의심 Claim과 차단 이슈 ID를 먼저 반영합니다. 검토 파일은 같은 범위의 `reviews/`에 메타데이터와 함께 게시합니다.
+2. 관리자 세션과 Origin·CSRF 검증을 거쳐 `POST /api/v1/knowledge/review-imports`에 파일의 `manifest_id`만 보냅니다. 기존 import 토큰은 사용할 수 없습니다. `REVIEW_SOURCE_CHANGED`가 발생하면 FULL 반영 상태와 대상 snapshot·내용·차단 ID를 점검한 뒤 다시 요청합니다.
+3. `GET /api/v1/knowledge/issues/{id}`에서 원문·교체 문구·근거·현재 버전을 확인합니다. 승인 시 해당 버전과 두 hash를 제출합니다. 충돌하면 새 제안을 검토합니다. 기존 승인을 보정해 재사용하지 않습니다.
+4. 응답이 유실되면 상세 이력에서 요청 ID를 확인하고 `GET /api/v1/knowledge/corrections/{request_id}`를 조회합니다. `PENDING_EXECUTION`은 원본 변경을 기다리는 상태입니다. 이 단계에서 앱은 노트를 수정하거나 차단을 해제하지 않습니다.
 
 ### scope 관리 API 검증
 
@@ -1069,3 +1087,9 @@ bash scripts/check-tests.sh tests/integration/test_llm_reconciliation.py tests/i
 처음 두 전체 실행은 단위·통합 검사 통과 후 테스트 DB 재시작 대기 60초를 초과했습니다. 두 번째 실행에서 PostgreSQL 종료 직후 재기동 시 데이터 디렉터리 동기화와 60초째 정상 전환을 확인했습니다. 테스트 DB 재기동 대기만 최대 120초로 늘리고 테스트용 상태 확인 횟수도 맞췄습니다.
 
 최종 `bash scripts/check-runtime.sh`는 698.659초에 종료 코드 0으로 완료했습니다. 정적 검사와 프론트엔드 빌드, 단위 752개·통합 1,406개가 통과했습니다. HTTP, 앱 재시작 없는 DB 재연결(중단 포함 66.188초), 백업·격리 복원과 작업 재개, 손상된 백업의 롤백을 확인했습니다. 결과는 `.local/test-results/pla-test-runtime-18f106d9fcc9492e83a23c988f5fff65/summary.json`에 기록했습니다. 운영 DB 변경, 실제 OpenAI 전송·과금·품질 평가와 개인 Vault 연동은 수행하지 않았습니다.
+
+### 검토 파일과 수정 승인 검증
+
+2026-12-12, [Issue #114](https://github.com/maeng0830/personal-learning-app/issues/114)의 검토용 export와 승인 API를 합성 자료로 검증했습니다. 첫 집중 검증에서 활성 scope의 경로를 직접 바꾸려던 테스트가 기존 계약에 따라 409로 거부됐습니다. 비활성화와 재활성화로 설정 버전을 변경하는 시나리오로 수정한 뒤 단위 752개와 통합 76개가 통과했습니다. 최신 FULL 불일치, 중복 수입, 제안 교체, 보류·이의 제기 이력, 동시 승인·요청 단건 보존과 이력 손실을 일으키는 다운그레이드 거부를 확인했습니다.
+
+최종 `bash scripts/check-runtime.sh`는 716.814초에 종료 코드 0으로 완료했습니다. 단위 752개·통합 1,416개와 HTTP, 앱 재시작 없는 DB 재연결, 백업·격리 복원, 손상된 백업 롤백이 통과했습니다. 결과는 `.local/test-results/pla-test-runtime-8b562e2435df44a98d55cb996b0e89d6/summary.json`에 기록했습니다. 실제 Vault와 원본 수정, 외부 실행 및 재검증은 수행하지 않았습니다.

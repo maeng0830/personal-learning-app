@@ -304,13 +304,7 @@ def _decode_json(raw: bytes, limit: int, version_field: str) -> dict:
     return document
 
 
-def parse_export(
-    manifest_raw: bytes, metadata_raw: bytes, *, scope: ExportScope, manifest_id: str, now: datetime
-) -> ValidatedExport:
-    """동일 원문 bytes를 검증하며 now는 호출자가 확보한 UTC 기준 시각입니다."""
-    check_manifest_id(manifest_id, scope)
-    if now.tzinfo is None or now.utcoffset() != timedelta(0):
-        raise ExportValidationError("INVALID_INPUT")
+def decode_manifest(manifest_raw: bytes, metadata_raw: bytes, manifest_id: str):
     try:
         metadata = ExportMetadata.model_validate(
             _decode_json(metadata_raw, MAX_METADATA_BYTES, "metadata_schema_version")
@@ -325,6 +319,22 @@ def parse_export(
         ):
             raise ExportValidationError("HASH_MISMATCH")
         document = _decode_json(manifest_raw, MAX_MANIFEST_BYTES, "schema_version")
+        return metadata, document
+    except ExportValidationError:
+        raise
+    except ValueError:
+        raise ExportValidationError("EXPORT_INVALID") from None
+
+
+def parse_export(
+    manifest_raw: bytes, metadata_raw: bytes, *, scope: ExportScope, manifest_id: str, now: datetime
+) -> ValidatedExport:
+    """동일 원문 bytes를 검증하며 now는 호출자가 확보한 UTC 기준 시각입니다."""
+    check_manifest_id(manifest_id, scope)
+    if now.tzinfo is None or now.utcoffset() != timedelta(0):
+        raise ExportValidationError("INVALID_INPUT")
+    metadata, document = decode_manifest(manifest_raw, metadata_raw, manifest_id)
+    try:
         count = sum(
             len(value)
             for key in ("concepts", "source_snapshots", "claims")

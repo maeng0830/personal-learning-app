@@ -39,10 +39,7 @@ def _read_regular(directory_fd: int, name: str, limit: int) -> bytes:
         os.close(fd)
 
 
-def load_export(
-    root: Path, *, scope: ExportScope, manifest_id: str, now: datetime
-) -> ValidatedExport:
-    """파일을 한 번 읽고 검증한 결과만 반환합니다. 인증·DB 점유는 호출자 책임입니다."""
+def read_manifest_files(root: Path, *, scope: ExportScope, manifest_id: str) -> tuple[bytes, bytes]:
     check_manifest_id(manifest_id, scope)
     try:
         root_parts = root.absolute().parts[1:]
@@ -68,4 +65,12 @@ def load_export(
             else "IMPORT_UNAVAILABLE"
         )
         raise ExportValidationError(code) from None
+    return manifest_raw, metadata_raw
+
+
+def load_export(
+    root: Path, *, scope: ExportScope, manifest_id: str, now: datetime
+) -> ValidatedExport:
+    """파일을 한 번 읽고 검증한 결과만 반환합니다. 인증·DB 점유는 호출자 책임입니다."""
+    manifest_raw, metadata_raw = read_manifest_files(root, scope=scope, manifest_id=manifest_id)
     return parse_export(manifest_raw, metadata_raw, scope=scope, manifest_id=manifest_id, now=now)

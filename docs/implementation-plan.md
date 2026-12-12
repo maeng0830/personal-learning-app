@@ -4,7 +4,7 @@
 
 제품과 공통 정책은 [아키텍처](architecture.md)를 기준으로 합니다. 전체 흐름은 **저장소 정리 → 실행 기반·인증 → 지식 가져오기 → 개발용 대역을 이용한 학습 루프 → 실제 LLM → 검토·정정 → 운영·실제 연동 검증**입니다. Vault Skills·원본 수정·Hugo 배포 구현은 모든 단계에서 외부 프로젝트의 책임입니다.
 
-**기준일: 2026-12-12. 1~4단계의 앱 구현과 fixture·개발/테스트 대역·브라우저 기반 검증을 완료했습니다.** 2단계의 Windows·WSL 자동 복구와 접속 유지는 사용자 수동 확인을 포함합니다. 4단계는 순수 학습 계산·저장 모델·LLM 계약/대역·replay 계산/게시와 생성 점유·요청/시도·재시도 예약·결과 마감 내부 서비스와 저장 전 품질 실패 연결과 생성·replay 영속 실행기·앱 수명주기까지 구현했습니다. import 의존 문항 무효화·학습 제외/replay와 현재 사용 게이트까지 연결했습니다. 후보·Recipe 선정과 Today 조회/생성 POST·안전한 공개 문항 조회 API를 연결했습니다. 주관식 채점 실행·제출/결과 API와 학습/진행 반영도 연결했습니다. Today·풀이·확신도 제출·결과와 이력·게시된 학습 현황 API/화면을 연결했습니다. 복원 계획 조회·명시적 재개 CLI를 연결했습니다. 여러 날짜/장애/복원·브라우저를 포함한 대역 기반 전체 루프를 검증했습니다. 5-1의 OpenAI 구현체를 모의 전송으로 검증했습니다. 5-2에서 목적별 LLM 설정 관리와 동시 저장 충돌 처리를 구현했습니다. 5-3a의 내부 비용 원장과 5-3b의 복원 비용 대조 CLI를 구현했습니다. 5-4의 OpenAI 실행기·월 예산 화면은 모의 전송으로 검증했고 실제 모델 평가는 대기 중입니다. 6~7단계는 미시작입니다. 실제 Vault 연동과 전체 기능의 운영 검증도 남깁니다. 미체크 항목의 일부 기반이 구현되어 있어도 연결·검증을 포함한 완료 기준을 충족하기 전에는 완료로 표시하지 않습니다.
+**기준일: 2026-12-12. 1~4단계의 앱 구현과 fixture·개발/테스트 대역·브라우저 기반 검증을 완료했습니다.** 2단계의 Windows·WSL 자동 복구와 접속 유지는 사용자 수동 확인을 포함합니다. 4단계는 순수 학습 계산·저장 모델·LLM 계약/대역·replay 계산/게시와 생성 점유·요청/시도·재시도 예약·결과 마감 내부 서비스와 저장 전 품질 실패 연결과 생성·replay 영속 실행기·앱 수명주기까지 구현했습니다. import 의존 문항 무효화·학습 제외/replay와 현재 사용 게이트까지 연결했습니다. 후보·Recipe 선정과 Today 조회/생성 POST·안전한 공개 문항 조회 API를 연결했습니다. 주관식 채점 실행·제출/결과 API와 학습/진행 반영도 연결했습니다. Today·풀이·확신도 제출·결과와 이력·게시된 학습 현황 API/화면을 연결했습니다. 복원 계획 조회·명시적 재개 CLI를 연결했습니다. 여러 날짜/장애/복원·브라우저를 포함한 대역 기반 전체 루프를 검증했습니다. 5-1의 OpenAI 구현체를 모의 전송으로 검증했습니다. 5-2에서 목적별 LLM 설정 관리와 동시 저장 충돌 처리를 구현했습니다. 5-3a의 내부 비용 원장과 5-3b의 복원 비용 대조 CLI를 구현했습니다. 5-4의 OpenAI 실행기·월 예산 화면은 모의 전송으로 검증했고 실제 모델 평가는 대기 중입니다. 6-1은 검토 파일 수입·관리자 결정·승인 요청 저장까지 구현했습니다. 6-2 이후는 미시작입니다. 실제 Vault 연동과 전체 기능의 운영 검증도 남깁니다. 미체크 항목의 일부 기반이 구현되어 있어도 연결·검증을 포함한 완료 기준을 충족하기 전에는 완료로 표시하지 않습니다.
 
 ## 진행 방식과 문서 관리
 
@@ -35,7 +35,7 @@
 | 3. 지식 가져오기 | export 계약·검증·멱등 import | 2단계의 DB·인증·migration 기반 | 완료: fixture 기반 파일 검증·원자적 반영·관리/가져오기/조회 API·출제 게이트·import 전용 토큰·복원 준비와 실제 격리 복원. 실제 Vault 연동은 7단계 |
 | 4. 학습 루프 | 대역 기반 출제·제출·채점·기본 복습 | 3단계의 검증 지식·출제 게이트 | 주요 정책 확정·순수 학습 계산·LLM 계약/대역·단위/Recipe·세션/생성 작업·슬롯/비공개 문항/근거·답변 원본/접수 순번·주관식 채점 작업 등록/복원 보류·불변 채점 결과·학습 이벤트/version·replay 작업 등록/복원 보류 구현. projection DB 저장·replay 점유/입력 확보·전체 계산/최종 게시·생성 작업 점유/lease 내부 제어·생성 요청/회차/시도 저장·대역 생성/재시도 예약/결과 마감 내부 서비스 구현. 저장 전 품질 검사·영속 실행기·import 무효화와 후보/Recipe 선정·Today/공개 문항 조회 API 연결 구현. 제출/결과 API·주관식 채점 실행·학습/진행 반영 연결 구현. Today·풀이·결과·이력·게시된 학습 현황 UI/API 연결 구현. 복원 재개·여러 날짜/장애/복원/브라우저 전체 루프 검증 완료(개발/테스트 대역) |
 | 5. 실제 LLM 연동 | OpenAI·설정·비용·실패 처리 | 4단계의 영속 작업·학습 루프 | 실행기·월 예산·복원 비용 대조 연결, 실제 모델 평가 대기 |
-| 6. 검토·정정 연동 | 승인·결과 수입·문항 무효화·replay | 3~5단계의 revision·학습·실행 기반 | 미시작 |
+| 6. 검토·정정 연동 | 승인·결과 수입·문항 무효화·replay | 3~5단계의 revision·학습·실행 기반 | 검토 파일·결정·적용 대기 요청 API 구현 |
 | 7. 운영·실제 연동 검증 | 백업·복구·자동 시작과 실제 Vault 확인 | 2~6단계의 구현, 실제 연동은 외부 Vault 준비 | 미시작 |
 
 기본 보안·데이터 보존·백업·작업 복구는 해당 기능 단계부터 구현합니다. 7단계는 전체 운영 경로를 재검증하는 단계입니다. 기본 숙련도와 복습 일정은 4단계에 포함하고 고급 통계 모델을 MVP 밖으로 둡니다.
@@ -44,7 +44,7 @@
 
 이 계획의 목적은 남은 앱 기능을 끝까지 보이는 작업 단위로 관리하고, 저장·점유·호출 같은 내부 계층마다 PR을 반복해서 나누는 비용을 줄이는 것입니다. 제품의 1~7단계와 MVP 범위는 유지합니다. 완료한 내부 기반을 재사용하여 **품질/실행 연결 → 안전한 출제·제출 API → 학습 화면 → 실제 LLM/비용 → 검토·정정 → 전체 운영·실제 연동**으로 이어갑니다.
 
-현재 기준선은 4단계의 대역 기반 전체 학습 루프 검증 완료입니다. 실제 모델 품질과 운영 검증은 남아 있습니다. 4-E-1의 import 의존 문항 무효화·학습 효과 제외·replay와 안전한 사용 게이트를 연결했습니다([Issue #82](https://github.com/maeng0830/personal-learning-app/issues/82)). 4-D-8에서 후보·Recipe 선정과 Today GET/POST·안전한 문항 조회 API도 연결했습니다([Issue #84](https://github.com/maeng0830/personal-learning-app/issues/84)). 4-E-2에서 답변 제출/결과 조회·채점 시도 원장/대역 실행과 학습/진행 반영도 연결했습니다([Issue #86](https://github.com/maeng0830/personal-learning-app/issues/86)). 4-F-1에서 Today·풀이·확신도 제출·결과 UI도 연결했습니다([Issue #88](https://github.com/maeng0830/personal-learning-app/issues/88)). 4-F-2에서 이력·게시된 학습 현황 API와 화면을 연결했습니다([Issue #90](https://github.com/maeng0830/personal-learning-app/issues/90)). 4-G-1의 복원 계획 조회·명시적 재개 CLI를 연결했습니다([Issue #92](https://github.com/maeng0830/personal-learning-app/issues/92)). 4-G-2의 전체 루프 검증까지 병합했습니다([Issue #94](https://github.com/maeng0830/personal-learning-app/issues/94)). 5-1a [실행 계약](design/llm-execution.md)을 병합했고 5-1b에서 OpenAI 구현체를 모의 HTTP로 검증했습니다. 5-2에서 [목적별 LLM 설정 관리](design/llm-execution.md#5-2-목적별-설정-관리)를 구현했습니다([Issue #100](https://github.com/maeng0830/personal-learning-app/issues/100)). 5-3a에서 [비용 원장](design/llm-execution.md#5-3a-월-예산-원장)을 구현했습니다. [PR #107](https://github.com/maeng0830/personal-learning-app/pull/107) 병합 후 5-3b의 [복원 비용 대조와 수동 조정](design/llm-execution.md#5-3b-복원-후-비용-확인)을 구현했습니다([Issue #108](https://github.com/maeng0830/personal-learning-app/issues/108)). 5-4에서 [실행기와 예산 상태 표시](design/llm-execution.md#5-4-실행기-연결)를 연결했습니다([Issue #112](https://github.com/maeng0830/personal-learning-app/issues/112)). 실제 평가는 명시적 허용과 증빙을 기다립니다. 다음 구현은 **6-1 검토 이슈·수정안·승인 요청**입니다.
+현재 기준선은 4단계의 대역 기반 전체 학습 루프 검증 완료입니다. 실제 모델 품질과 운영 검증은 남아 있습니다. 4-E-1의 import 의존 문항 무효화·학습 효과 제외·replay와 안전한 사용 게이트를 연결했습니다([Issue #82](https://github.com/maeng0830/personal-learning-app/issues/82)). 4-D-8에서 후보·Recipe 선정과 Today GET/POST·안전한 문항 조회 API도 연결했습니다([Issue #84](https://github.com/maeng0830/personal-learning-app/issues/84)). 4-E-2에서 답변 제출/결과 조회·채점 시도 원장/대역 실행과 학습/진행 반영도 연결했습니다([Issue #86](https://github.com/maeng0830/personal-learning-app/issues/86)). 4-F-1에서 Today·풀이·확신도 제출·결과 UI도 연결했습니다([Issue #88](https://github.com/maeng0830/personal-learning-app/issues/88)). 4-F-2에서 이력·게시된 학습 현황 API와 화면을 연결했습니다([Issue #90](https://github.com/maeng0830/personal-learning-app/issues/90)). 4-G-1의 복원 계획 조회·명시적 재개 CLI를 연결했습니다([Issue #92](https://github.com/maeng0830/personal-learning-app/issues/92)). 4-G-2의 전체 루프 검증까지 병합했습니다([Issue #94](https://github.com/maeng0830/personal-learning-app/issues/94)). 5-1a [실행 계약](design/llm-execution.md)을 병합했고 5-1b에서 OpenAI 구현체를 모의 HTTP로 검증했습니다. 5-2에서 [목적별 LLM 설정 관리](design/llm-execution.md#5-2-목적별-설정-관리)를 구현했습니다([Issue #100](https://github.com/maeng0830/personal-learning-app/issues/100)). 5-3a에서 [비용 원장](design/llm-execution.md#5-3a-월-예산-원장)을 구현했습니다. [PR #107](https://github.com/maeng0830/personal-learning-app/pull/107) 병합 후 5-3b의 [복원 비용 대조와 수동 조정](design/llm-execution.md#5-3b-복원-후-비용-확인)을 구현했습니다([Issue #108](https://github.com/maeng0830/personal-learning-app/issues/108)). 5-4에서 [실행기와 예산 상태 표시](design/llm-execution.md#5-4-실행기-연결)를 연결했습니다([Issue #112](https://github.com/maeng0830/personal-learning-app/issues/112)). 실제 평가는 명시적 허용과 증빙을 기다립니다. [6-1](https://github.com/maeng0830/personal-learning-app/issues/114)에서 검토 이슈·수정안·승인 요청을 구현했습니다. 다음은 **6-2 요청 전달과 결과 수입**입니다.
 
 ### 예상 개수와 집계 기준
 
@@ -97,7 +97,7 @@
 
 ### 6단계의 기능 묶음
 
-모든 행이 미시작 계획입니다. 정정 계약은 지식 전체 스냅샷과 분리하고, 기존 import·무효화·학습/replay 경계를 재사용합니다.
+6-1에서 [검토 파일과 승인 계약](design/correction.md)을 구현했습니다. 정정 계약은 지식 전체 스냅샷과 분리하고, 기존 import·무효화·학습/replay 경계를 재사용합니다.
 
 | 묶음 | 목적·함께 구현할 범위 | 완료 기준 | 선행 조건 | 예상 PR |
 |---|---|---|---|---:|
@@ -131,7 +131,7 @@ Vault/Hugo 구축·원본 Note 수정 실행은 별도 프로젝트의 책임이
 | 3단계 착수 전 | export 범위·ID 등록, manifest/Claim/evidence 필드와 hash·상태·빈 FULL 스냅샷·오류 계약, import 트랜잭션 | [지식 가져오기 상세 설계](design/knowledge-sync.md). 가상 JSON 예시로 import·출제 게이트·토큰·복원 준비까지 구현·검증 완료 |
 | 4단계 착수 전 | 세션·생성·채점의 상태 전이, 0문항/부분 출제·소진 처리, 제출 멱등성, 접수 순번, 기본 학습 계산·replay 입력, 영속 작업 lease·회수 | [퀴즈·학습 루프 상세 설계](design/quiz-and-learning.md). 개발/테스트 대역으로 출제·채점·학습·복원과 전체 루프 검증 완료 |
 | 5단계 실제 API 연결 전 | 모델 지원·단가·출력 검증·품질 평가 기준, 토큰/타임아웃·재시도·작업 snapshot, 비용 예약·미확정 과금·월 경계 정산 | [LLM 실행 상세 설계](design/llm-execution.md). 실행기 모의 검증 완료, 실제 평가 대기 |
-| 6단계 착수 전 | 이슈·수정안·승인 요청·실행 결과의 별도 전송 계약, 요청별 멱등 처리·동일 Note 충돌, import/채점/replay 동시성 | `docs/design/correction.md` |
+| 6단계 착수 전 | 이슈·수정안·승인 요청·실행 결과의 별도 전송 계약, 요청별 멱등 처리·동일 Note 충돌, import/채점/replay 동시성 | [검토함과 정정 연동 설계](design/correction.md) |
 | 2단계부터 작성, 7단계 확정 | 설치·환경 설정·백업/복원·작업 복구·Windows 자동 시작 확인, 실제 Vault 등록·운영 점검 | [운영 문서](operations.md). 기반 실행 절차 작성, 후속 기능·운영 검증 때 확장 |
 
 공유되는 Claim ID·revision·내용 hash는 3단계 계약을 재사용합니다. 4단계의 영속 작업과 replay 입력을 먼저 정의해 5단계의 유료 호출과 6단계의 무효화가 서로 다른 상태 모델을 만들지 않게 합니다. 모델명과 단가는 실제 연결 전에 공식 문서로 확인하고 출처·확인 시점을 기록합니다.
@@ -437,8 +437,9 @@ Vault/Hugo 구축·원본 Note 수정 실행은 별도 프로젝트의 책임이
 
 **포함 범위와 작업**
 
-- [ ] 이슈·제안·승인 요청·적용/검증 결과 계약과 전이·충돌·중복 처리 규칙 확정.
-- [ ] 검토함·승인/보류/이의 제기 화면, 승인된 patch/hash·expected Note hash·요청 상태 영속화.
+- [x] 이슈·제안 수입과 결정 API, 승인된 patch/hash·expected Note hash·적용 대기 요청 영속화.
+- [ ] 적용/검증 결과 계약과 전이·충돌·중복 처리 규칙 확정.
+- [ ] 검토함·승인/보류/이의 제기 화면.
 - [ ] 앱 소유 요청 전달·결과 수입 흐름 구현. 범용 Vault Skill의 앱 API 직접 의존은 추가하지 않음.
 - [ ] 요청별 성공/실패·적용 대기 표시, 동일 Note 순차 처리·hash 충돌·재전달 fixture 반영.
 - [ ] 새 지식 revision 활성화와 Claim/문항 차단·후속 작업 등록의 트랜잭션 경계 검증.
