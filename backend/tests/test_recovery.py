@@ -1,3 +1,4 @@
+from datetime import date
 from io import StringIO
 from unittest.mock import Mock
 from uuid import UUID
@@ -92,7 +93,7 @@ def test_confirmation_errors_are_safe_and_close_db(terminal, monkeypatch, capsys
 def test_database_failure_never_reports_success(terminal, monkeypatch, capsys):
     database, prepare = terminal()
     prepare.side_effect = RuntimeError("private SQL/token")
-    monkeypatch.setattr("builtins.input", lambda _: "RESTORE")
+    monkeypatch.setattr("builtins.input", Mock(side_effect=["RESTORE", "2026-01"]))
     assert recovery.main(["prepare-restore"]) == 1
     output = capsys.readouterr()
     assert "복원 준비 완료" not in output.out
@@ -102,9 +103,9 @@ def test_database_failure_never_reports_success(terminal, monkeypatch, capsys):
 
 def test_success_reports_all_job_counts(terminal, monkeypatch, capsys):
     database, prepare = terminal()
-    monkeypatch.setattr("builtins.input", lambda _: "RESTORE")
+    monkeypatch.setattr("builtins.input", Mock(side_effect=["RESTORE", "2026-01"]))
     assert recovery.main(["prepare-restore"]) == 0
-    prepare.assert_called_once_with(database.engine)
+    prepare.assert_called_once_with(database.engine, backup_month=date(2026, 1, 1))
     assert "생성 작업 1개·채점 작업 1개·재계산 작업 1개 보류" in capsys.readouterr().out
     database.engine.dispose.assert_called_once()
 

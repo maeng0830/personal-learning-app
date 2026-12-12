@@ -82,11 +82,12 @@ def policy_and_count(request, tokens=8000, output=4000):
     )
 
 
-def start(session, request, attempt_id, number=1):
+def start(session, request, attempt_id, number=1, *, recovery_epoch=None):
     values = dict(
         id=attempt_id,
         request_id=request.request_id,
         attempt_no=number,
+        recovery_epoch=recovery_epoch,
         started_at=func.clock_timestamp(),
     )
     if request.purpose == "QUIZ_GENERATION":
@@ -361,6 +362,10 @@ def test_migration_preserves_old_attempts_without_reserving(database_engine, mig
         "llm_budget_months": [],
         "llm_reservations": [],
         "llm_cost_events": [],
+        "llm_restore_windows": [],
+        "llm_reconciliations": [],
+        "llm_attempt_checks": [],
+        "llm_month_checks": [],
     }
     with database_engine.connect() as connection:
         assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []

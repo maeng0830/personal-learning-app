@@ -807,13 +807,90 @@ class LlmCostEvent(Base):
         ),
         CheckConstraint("jsonb_typeof(receipt)='object'", name="cost_event_receipt"),
         CheckConstraint("isfinite(recorded_at)", name="cost_event_time"),
+        CheckConstraint(
+            "occurrence >= 1 AND (status='REVIEW' OR occurrence=1)", name="cost_event_occurrence"
+        ),
     )
 
     attempt_id: Mapped[UUID] = mapped_column(
         ForeignKey("llm_reservations.attempt_id"), primary_key=True
     )
     status: Mapped[str] = mapped_column(Text, primary_key=True)
+    occurrence: Mapped[int] = mapped_column(Integer, primary_key=True, server_default=text("1"))
     amount_usd: Mapped[Decimal | None] = mapped_column(Numeric(20, 9))
     receipt: Mapped[dict] = mapped_column(JSONB)
     error_code: Mapped[str | None] = mapped_column(Text)
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LlmRestoreWindow(Base):
+    __tablename__ = "llm_restore_windows"
+    __table_args__ = (
+        CheckConstraint(
+            "isfinite(start_month) AND EXTRACT(DAY FROM start_month)=1", name="restore_window_month"
+        ),
+    )
+
+    recovery_epoch: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    start_month: Mapped[date] = mapped_column(Date, primary_key=True)
+
+
+class LlmReconciliation(Base):
+    __tablename__ = "llm_reconciliations"
+    __table_args__ = (
+        CheckConstraint("source IN ('PROJECT','KEY')", name="reconciliation_source"),
+        CheckConstraint("evidence_hash ~ '^[0-9a-f]{64}$'", name="reconciliation_evidence"),
+        CheckConstraint("operator ~ '^[A-Za-z0-9_.-]{1,64}$'", name="reconciliation_operator"),
+        CheckConstraint("isfinite(confirmed_at)", name="reconciliation_time"),
+        CheckConstraint(
+            "(recovery_epoch IS NULL) = (backup_month IS NULL) AND "
+            "isfinite(backup_month) AND EXTRACT(DAY FROM backup_month)=1",
+            name="reconciliation_backup",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    recovery_epoch: Mapped[UUID | None] = mapped_column(Uuid, unique=True)
+    backup_month: Mapped[date | None] = mapped_column(Date)
+    source: Mapped[str] = mapped_column(Text)
+    evidence_hash: Mapped[str] = mapped_column(Text, unique=True)
+    operator: Mapped[str] = mapped_column(Text)
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LlmAttemptCheck(Base):
+    __tablename__ = "llm_attempt_checks"
+    __table_args__ = (
+        CheckConstraint(
+            "previous_usd >= 0 AND previous_usd < 'Infinity' AND "
+            "amount_usd >= 0 AND amount_usd < 'Infinity'",
+            name="attempt_check_amounts",
+        ),
+        CheckConstraint("review_no >= 0", name="attempt_check_review"),
+    )
+
+    attempt_id: Mapped[UUID] = mapped_column(
+        ForeignKey("llm_reservations.attempt_id"), primary_key=True
+    )
+    review_no: Mapped[int] = mapped_column(Integer, primary_key=True)
+    reconciliation_id: Mapped[UUID] = mapped_column(ForeignKey("llm_reconciliations.id"))
+    previous_usd: Mapped[Decimal] = mapped_column(Numeric(20, 9))
+    amount_usd: Mapped[Decimal] = mapped_column(Numeric(20, 9))
+
+
+class LlmMonthCheck(Base):
+    __tablename__ = "llm_month_checks"
+    __table_args__ = (
+        CheckConstraint(
+            "known_usd >= 0 AND verified_usd >= known_usd AND verified_usd < 'Infinity'",
+            name="month_check_amounts",
+        ),
+        Index("llm_month_check_month", "month"),
+    )
+
+    reconciliation_id: Mapped[UUID] = mapped_column(
+        ForeignKey("llm_reconciliations.id"), primary_key=True
+    )
+    month: Mapped[date] = mapped_column(ForeignKey("llm_budget_months.month"), primary_key=True)
+    known_usd: Mapped[Decimal] = mapped_column(Numeric(20, 9))
+    verified_usd: Mapped[Decimal] = mapped_column(Numeric(20, 9))

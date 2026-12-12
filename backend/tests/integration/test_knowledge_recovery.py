@@ -2,7 +2,7 @@ import json
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import date, timedelta
 from hashlib import sha256
 from threading import Event
 from time import monotonic, sleep
@@ -518,7 +518,7 @@ def seed_restore_data(
                     replace_learning_projection(session, projection, source_version=1)
 
 
-def assert_prepared_preserves_data(before, after):
+def assert_prepared_preserves_data(before, after, *, backup_month=None):
     unfinished = {"QUEUED", "RUNNING", "RETRY_WAIT", "BLOCKED_BY_BUDGET", "BLOCKED_BY_RECOVERY"}
     blocked_sessions = {
         job["session_id"] for job in before["quiz_generation_jobs"] if job["status"] in unfinished
@@ -540,6 +540,11 @@ def assert_prepared_preserves_data(before, after):
                 assert epoch == rows[0]["recovery_epoch"]
             else:
                 assert epoch != rows[0]["recovery_epoch"]
+        elif name == "llm_restore_windows" and backup_month is not None:
+            assert rows == []
+            assert after[name] == [
+                {"recovery_epoch": epoch, "start_month": date.fromisoformat(backup_month + "-01")}
+            ]
         elif name == "daily_sessions":
             assert after[name] == [
                 row
@@ -893,10 +898,12 @@ def test_real_tty_preparation_and_cancel(signed_in, migrated_engine):
     assert code == 1 and "취소" in transcript
     assert database_state(migrated_engine) == before
     code, transcript = run_terminal(
-        ["prepare-restore"], [("RESTORE를 입력하세요: ", "RESTORE")], command=COMMAND
+        ["prepare-restore"],
+        [("RESTORE를 입력하세요: ", "RESTORE"), ("YYYY-MM) > ", "2026-01")],
+        command=COMMAND,
     )
     assert code == 0 and "복원 준비 완료" in transcript and SECRET not in transcript
-    assert_prepared_preserves_data(before, database_state(migrated_engine))
+    assert_prepared_preserves_data(before, database_state(migrated_engine), backup_month="2026-01")
 
 
 def test_real_cli_rejects_piped_confirmation_without_modifying_db(signed_in, migrated_engine):
