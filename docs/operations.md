@@ -281,7 +281,9 @@ bash scripts/check-runtime.sh
 
 일반 통합 테스트의 `migrated_engine`은 같은 pytest 실행 안에서 실제 migration 결과를 재사용합니다. 각 테스트는 독립적인 엔진·Session·실제 commit을 사용하며, 종료 시 전체 테이블 데이터를 비우고 migration 직후의 초기 행·접수 순번·복구/게시 version·시퀀스 값을 같은 트랜잭션으로 복원합니다. 엔진은 테스트마다 정리하고 DB를 다른 실행과 공유하지 않습니다. 트리거·제약을 비활성화하거나 전체 테스트를 외부 rollback 트랜잭션 안에 묶지 않습니다.
 
-DB 구조·`alembic_version`을 바꾸거나 실패 유도용 테이블·함수·트리거를 만드는 테스트에는 `@pytest.mark.fresh_database`를 명시합니다. 이 테스트는 기존처럼 시작/종료 시 스키마를 새로 준비하고, `migrated_engine`을 요청하면 실제 migration을 적용합니다. `migrated_engine` 없이 `database_engine`만 요청하는 빈 DB·이전 revision 테스트도 자동으로 독립 스키마를 사용합니다. 독립 경로 뒤의 일반 테스트는 기준 상태를 다시 준비합니다.
+일반 테스트는 같은 migration 기준 상태가 유지되는 동안 SQLAlchemy의 PostgreSQL dialect와 SQL 컴파일 결과를 재사용합니다. 연결 풀과 엔진은 테스트마다 새로 만들고 종료 시 정리합니다. 일반 테스트에서 `do_execute` 등 dialect에 붙는 이벤트를 등록했다면 종료 전에 제거해야 합니다. 남은 이벤트가 있으면 다음 테스트를 시작하지 않습니다.
+
+DB 구조·`alembic_version` 또는 dialect 자체를 바꾸거나 실패 유도용 테이블·함수·트리거를 만드는 테스트에는 `@pytest.mark.fresh_database`를 명시합니다. 이 테스트는 독립된 dialect를 사용하며 시작/종료 시 스키마를 새로 준비하고, `migrated_engine`을 요청하면 실제 migration을 적용합니다. `migrated_engine` 없이 `database_engine`만 요청하는 빈 DB·이전 revision 테스트도 자동으로 독립 경로를 사용합니다. 이후 일반 테스트는 새 기준 상태와 빈 컴파일 캐시로 시작합니다.
 
 일반 경로에서 예상하지 않은 테이블/열·제약·인덱스·함수·트리거·시퀀스 구조나 migration revision 변경, 미반환 연결·활성 트랜잭션, 데이터 초기화 오류가 발견되면 pytest를 종료 코드 1로 중단합니다. 초기화 실패 뒤 다음 테스트를 진행하지 않으며 연결을 강제 종료해서 통과시키지 않습니다. 구조 변경이 의도된 테스트라면 `fresh_database` 분류와 정리를 확인합니다. 정확한 검사 범위와 fixture는 [DB 준비 재사용 계약](testing-improvement-plan.md#52-구현한-준비-방식)을 따릅니다.
 

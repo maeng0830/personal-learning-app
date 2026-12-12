@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 from database_support import DatabasePreparation
-from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy import create_engine, event, inspect, literal, select, text
 from test_knowledge_recovery import database_state, seed_restore_data
 
 pytestmark = [pytest.mark.integration, pytest.mark.fresh_database]
@@ -13,6 +13,94 @@ def preparation(database_engine, migration_command):
     preparation = DatabasePreparation()
     preparation.start(database_engine, migration_command, fresh=False, migrated=True)
     return preparation
+
+
+def test_compiled_sql_reuse_keeps_connections_events_and_values_separate(
+    database_engine, migration_command
+):
+    p = DatabasePreparation()
+    compiled = []
+    events = []
+
+    def record(connection, cursor, statement, parameters, context, many):
+        compiled.append(context.compiled)
+
+    def on_checkout(*args):
+        events.append("checkout")
+
+    def on_commit(*args):
+        events.append("commit")
+
+    first = p.new_engine(database_engine.url, fresh=False)
+    try:
+        p.start(first, migration_command, fresh=False, migrated=True)
+        event.listen(first, "checkout", on_checkout)
+        event.listen(first, "commit", on_commit)
+        with first.begin() as connection:
+            connection.execute(text("CREATE TEMP TABLE test_local (id int)"))
+            event.listen(connection, "before_cursor_execute", record)
+            assert connection.scalar(select(literal(11))) == 11
+        p.finish(first, fresh=False)
+        assert "checkout" in events and "commit" in events
+    finally:
+        first.dispose()
+
+    events.clear()
+    second = p.new_engine(database_engine.url, fresh=False)
+    try:
+        p.start(second, migration_command, fresh=False, migrated=True)
+        assert second is not first and second.pool is not first.pool
+        assert second.hide_parameters
+        with second.begin() as connection:
+            assert connection.scalar(text("SELECT to_regclass('pg_temp.test_local')")) is None
+            event.listen(connection, "before_cursor_execute", record)
+            assert connection.scalar(select(literal(22))) == 22
+        assert len(compiled) == 2 and compiled[0] is not None and compiled[0] is compiled[1]
+        p.finish(second, fresh=False)
+        assert not events
+    finally:
+        second.dispose()
+
+
+def test_fresh_engine_breaks_compilation_cache_chain(preparation, database_engine):
+    p = preparation
+    first = p.new_engine(database_engine.url, fresh=False)
+    try:
+        first_cache = first.get_execution_options()["compiled_cache"]
+        assert not first_cache
+        with first.connect() as connection:
+            assert connection.scalar(select(literal(11))) == 11
+        assert first_cache
+    finally:
+        first.dispose()
+
+    fresh = p.new_engine(database_engine.url, fresh=True)
+    following = p.new_engine(database_engine.url, fresh=False)
+    try:
+        assert fresh.dialect is not first.dialect
+        assert following.dialect is not first.dialect and following.dialect is not fresh.dialect
+        following_cache = following.get_execution_options()["compiled_cache"]
+        assert following_cache is not first_cache
+        assert following_cache == {}
+    finally:
+        for engine in (fresh, following):
+            engine.dispose()
+
+
+def test_dialect_listener_cannot_affect_following_tests(
+    preparation, database_engine, migration_command
+):
+    def on_execute(*args):
+        pass
+
+    event.listen(database_engine, "do_execute", on_execute)
+    try:
+        with pytest.raises(RuntimeError, match="Dialect event"):
+            preparation.finish(database_engine, fresh=False)
+    finally:
+        event.remove(database_engine, "do_execute", on_execute)
+    with pytest.raises(RuntimeError, match="refusing further"):
+        preparation.start(database_engine, migration_command, fresh=False, migrated=True)
 
 
 def test_reuses_real_migration_and_resets_all_history_and_control(

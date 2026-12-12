@@ -3,7 +3,7 @@
 import subprocess
 from copy import deepcopy
 
-from sqlalchemy import MetaData, select, text
+from sqlalchemy import Engine, MetaData, create_engine, select, text
 from sqlalchemy.sql.ddl import sort_tables
 
 SCHEMA_SIGNATURE = text("""
@@ -87,6 +87,27 @@ class DatabasePreparation:
         self.sequences = []
         self.tables = ()
         self.seed_tables = ()
+        self._template = None
+        self._compiled_cache = {}
+
+    def new_engine(self, url, *, fresh):
+        if fresh or not self.ready:
+            self._template = None
+            self._compiled_cache = {}
+        if fresh or (self.database_url is not None and self.database_url != url):
+            return create_engine(url, hide_parameters=True)
+
+        # 원본 풀은 직접 연결하지 않습니다. 테스트마다 새 풀과 엔진을 만들어
+        # 세션 상태와 엔진·풀 이벤트를 분리하고 같은 dialect로 SQL 컴파일만 재사용합니다.
+        if self._template is None:
+            self._template = create_engine(url, hide_parameters=True)
+        return Engine(
+            self._template.pool.recreate(),
+            self._template.dialect,
+            url,
+            hide_parameters=True,
+            execution_options={"compiled_cache": self._compiled_cache},
+        )
 
     def start(self, engine, command, *, fresh, migrated):
         if self.failed:
@@ -153,6 +174,20 @@ class DatabasePreparation:
                 connection.execute(text("SET LOCAL lock_timeout='2s'"))
                 connection.execute(text("SET LOCAL statement_timeout='5s'"))
                 require_idle(engine, connection)
+                # 엔진에 등록해도 dialect에 남는 이벤트는 다음 테스트에 전달하지 않습니다.
+                events = engine.dialect.dispatch
+                handlers = (
+                    events.do_connect,
+                    events.do_execute,
+                    events.do_execute_no_params,
+                    events.do_executemany,
+                    events.do_setinputsizes,
+                    events.handle_error,
+                )
+                if any(handlers):
+                    raise DatabaseIsolationError(
+                        "Dialect event still registered; remove it or mark the test fresh_database"
+                    )
                 if tuple(connection.execute(SCHEMA_SIGNATURE)) != self.signature:
                     raise DatabaseIsolationError(
                         "Schema changed in a reusable test; mark it fresh_database"
