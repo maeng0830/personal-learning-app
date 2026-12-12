@@ -2,7 +2,7 @@ name: Runtime checks
 
 on:
   pull_request:
-    branches: [main]
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
   workflow_dispatch:
@@ -10,12 +10,14 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: runtime-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   runtime:
+    # Keep title/body edits out of the runtime check and its cancellation group.
+    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'metadata' || 'runtime' }}
+    if: github.event.action != 'edited' || github.event.changes.base != null
+    concurrency:
+      group: runtime-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
