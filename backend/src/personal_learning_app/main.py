@@ -18,6 +18,7 @@ from personal_learning_app.api.knowledge import router as knowledge_router
 from personal_learning_app.api.learning import router as learning_router
 from personal_learning_app.api.llm import router as llm_router
 from personal_learning_app.api.quiz import router as quiz_router
+from personal_learning_app.api.review import router as review_router
 from personal_learning_app.auth import AuthError
 from personal_learning_app.db import Database
 from personal_learning_app.knowledge_imports import KnowledgeImportError
@@ -127,6 +128,9 @@ def create_app(
     def knowledge_error(request: Request, error: KnowledgeImportError) -> JSONResponse:
         errors = {
             "INVALID_INPUT": (422, "입력 형식을 확인해 주세요."),
+            "REVIEW_NOT_FOUND": (404, "검토 이슈 또는 요청을 찾지 못했습니다."),
+            "REVIEW_CONFLICT": (409, "최신 검토 상태와 수정안을 확인해 주세요."),
+            "REVIEW_SOURCE_CHANGED": (409, "최신 지식과 차단 이슈를 확인해 주세요."),
             "SCOPE_NOT_FOUND": (404, "등록된 범위를 찾지 못했습니다."),
             "CLAIM_NOT_FOUND": (404, "해당 Vault에서 Claim을 찾지 못했습니다."),
             "IMPORT_NOT_FOUND": (404, "반영 이력을 찾지 못했습니다."),
@@ -240,6 +244,7 @@ def create_app(
     app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(knowledge_router)
+    app.include_router(review_router)
     app.include_router(learning_router)
     app.include_router(llm_router)
     app.include_router(quiz_router)

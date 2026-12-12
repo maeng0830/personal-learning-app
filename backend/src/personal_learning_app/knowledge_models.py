@@ -351,3 +351,73 @@ class KnowledgeBlock(Base):
     claim_id: Mapped[str] = mapped_column(Text, primary_key=True)
     issue_id: Mapped[str] = mapped_column(Text, primary_key=True)
     first_seen_import_id: Mapped[UUID] = mapped_column(Uuid)
+
+
+class ReviewIssue(Base):
+    __tablename__ = "review_issues"
+    __table_args__ = (
+        UniqueConstraint("vault_id", "issue_id", name="review_issue_identity"),
+        ForeignKeyConstraint(
+            ["scope_key", "vault_id"], ["knowledge_scopes.scope_key", "knowledge_scopes.vault_id"]
+        ),
+        CheckConstraint("version > 0 AND revision > 0", name="review_issue_versions"),
+        CheckConstraint(
+            "status IN ('OPEN','DEFERRED','DISPUTED','APPROVED')", name="review_issue_status"
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    vault_id: Mapped[str] = mapped_column(Text)
+    scope_key: Mapped[str] = mapped_column(Text)
+    issue_id: Mapped[str] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(BigInteger)
+    version: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(Text)
+
+
+class ReviewProposal(Base):
+    __tablename__ = "review_proposals"
+    __table_args__ = (
+        CheckConstraint(
+            "revision > 0 AND manifest_hash ~ '^[0-9a-f]{64}$' AND patch_hash ~ '^[0-9a-f]{64}$'",
+            name="review_proposal_integrity",
+        ),
+    )
+    issue_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("review_issues.id"), primary_key=True)
+    revision: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    manifest_id: Mapped[str] = mapped_column(Text, unique=True)
+    manifest_hash: Mapped[str] = mapped_column(Text)
+    import_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("knowledge_imports.id"))
+    patch_hash: Mapped[str] = mapped_column(Text)
+    data: Mapped[dict] = mapped_column(JSONB)
+    imported_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class ReviewDecision(Base):
+    """승인 결정 한 건이 불변 제안을 가리키는 정정 요청 한 건입니다."""
+
+    __tablename__ = "review_decisions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["issue_id", "revision"], ["review_proposals.issue_id", "review_proposals.revision"]
+        ),
+        UniqueConstraint("issue_id", "revision", "action", name="review_decision_once"),
+        CheckConstraint(
+            "version > 0 AND ((action = 'APPROVE' AND request_id IS NOT NULL "
+            "AND request_status IS NOT NULL AND request_status = 'PENDING_EXECUTION') "
+            "OR (action IN ('DEFER','DISPUTE') AND request_id IS NULL AND request_status IS NULL))",
+            name="review_request_state",
+        ),
+        CheckConstraint(
+            "(action = 'DISPUTE') = (reason IS NOT NULL)", name="review_decision_reason"
+        ),
+    )
+    issue_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    version: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    revision: Mapped[int] = mapped_column(BigInteger)
+    action: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str | None] = mapped_column(Text)
+    request_id: Mapped[UUID | None] = mapped_column(Uuid, unique=True)
+    request_status: Mapped[str | None] = mapped_column(Text)
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
