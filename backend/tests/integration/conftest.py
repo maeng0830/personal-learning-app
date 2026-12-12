@@ -4,7 +4,6 @@ import sys
 import pytest
 from database_support import DatabaseIsolationError, DatabasePreparation
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 
 from personal_learning_app.auth import initialize_admin
 from personal_learning_app.main import create_app
@@ -28,9 +27,9 @@ def database_preparation():
 
 @pytest.fixture
 def database_engine(database_settings, database_preparation, migration_command, request):
-    engine = create_engine(database_settings.database_url, hide_parameters=True)
     migrated = "migrated_engine" in request.fixturenames
     fresh = bool(request.node.get_closest_marker("fresh_database")) or not migrated
+    engine = database_preparation.new_engine(database_settings.database_url, fresh=fresh)
     prepared = False
     try:
         try:
