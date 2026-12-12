@@ -152,7 +152,7 @@ claim_content_hash = hashlib.sha256(canonical).hexdigest()
 
 `study`는 `provenance`, `quiz_eligible` boolean, 그 선언이 적용되는 `claim_content_hash`, `source_snapshot_ids` 목록을 갖습니다. provenance는 `USER_AUTHORED`, `USER_APPROVED`, `AGENT_RESEARCHED`, `EXTERNAL_IMPORTED`만 허용합니다. 출처 목록은 최대 32개이고 모두 같은 스냅샷의 출처를 참조합니다. `USER_AUTHORED`는 출처가 반드시 있어야 합니다. 이전 내용 hash에 대한 학습 선언도 보존할 수 있지만 현재 내용에 대한 출제 자격으로 사용하지 않습니다.
 
-`USER_APPROVED`는 Vault의 선언만으로 앱 소유 학습 승인을 만들지 않습니다. 앱의 승인 기록은 Claim 내용 hash에 연결하며 import가 생성·덮어쓰기·삭제하지 않습니다. 별도 승인 기능이 없는 3단계에서는 `USER_APPROVED` 지식을 저장하되 출제 게이트를 보류합니다. 6단계에서 승인 기능을 구현할 때 실제 기록과 연결합니다. 이 단계만을 위해 빈 승인 API·미사용 테이블을 미리 만들지 않습니다.
+`USER_APPROVED`는 Vault의 선언만으로 앱 소유 학습 승인을 만들지 않습니다. 앱의 승인 기록은 Claim 내용 hash에 연결하며 import가 생성·덮어쓰기·삭제하지 않습니다. [정정 후 학습 승인](correction.md#정정-후-학습-승인)이 현재 내용과 연결되고 미해결 차단이 없어야 허용합니다. 정정을 거치지 않은 `USER_APPROVED` 지식은 승인 기록이 없으므로 보류합니다.
 
 ### 4.3 현재 검증과 근거
 
@@ -170,7 +170,7 @@ null이 아닌 검증 record ID는 같은 Vault 안에서 한 Claim·revision에
 
 근거가 최신 내용·버전·맥락을 뒷받침한다는 것은 Vault 검증자의 선언입니다. 앱은 참조·hash·현재 판정·유효 기간을 검사하며 자연어 의미를 독립적으로 검증하거나 LLM으로 재검증하지 않습니다.
 
-`blocking_issue_refs`로 관측한 차단은 별도 보존합니다. 다음 지식 스냅샷에서 ID가 빠졌다는 이유로 해결 처리하지 않습니다. 3단계는 차단을 추가하고 출제에서 제외하며, 명시적 해결·이의 제기·수정 승인 상태는 6단계의 별도 이슈 계약으로 확장합니다. 이슈가 해결돼도 학습 승인이나 정정 요청 적용 완료를 자동으로 만들지 않습니다.
+`blocking_issue_refs`로 관측한 차단은 별도 보존합니다. 다음 지식 스냅샷에서 ID가 빠졌다는 이유로 해결 처리하지 않습니다. 검토 이슈의 해결·이의 제기·수정 승인 상태는 별도로 관리합니다. 이슈가 해결돼도 학습 승인이나 정정 요청 적용 완료를 자동으로 만들지 않습니다.
 
 ## 5. 인증과 API 응답
 
@@ -339,7 +339,7 @@ stdout에는 폐기한 토큰 수·차단한 scope 수·새로 보류한 생성 
 1. scope가 enabled·`READY`이고 개념·Claim이 현재 FULL에 존재하며 active입니다. 요청한 학습목표도 개념의 `learning_objectives`에 포함되어야 합니다.
 2. `study.quiz_eligible=true`이고 학습 선언의 hash가 현재 Claim hash와 같습니다. `USER_AUTHORED`이면 유효한 출처 참조가 있어야 하고 `USER_APPROVED`이면 같은 hash에 대한 앱 소유 승인이 추가로 있어야 합니다. 조사·외부 수입은 자동 편입하지 않습니다.
 3. 현재 검증이 `VERIFIED`이고 hash·revision·record 참조가 유효하며 근거가 존재합니다. `valid_until`이 있으면 DB 시각보다 뒤여야 합니다.
-4. 현재 export의 차단 참조와 보존 중인 미해결 차단이 모두 없어야 합니다. 앱 소유 이슈가 생기면 그 상태도 함께 검사합니다.
+4. 현재 export의 차단 참조와 보존 중인 미해결 차단이 모두 없어야 합니다. 보존된 차단마다 해당 Claim의 현재 내용에 대한 정정 후 학습 승인을 검사합니다.
 
 불허 사유는 `SCOPE_DISABLED`, `SYNC_NOT_READY`, `CLAIM_INACTIVE`, `OBJECTIVE_NOT_ALLOWED`, `NOT_STUDIED`, `STUDY_CONTENT_CHANGED`, `APPROVAL_REQUIRED`, `NOT_VERIFIED`, `EVIDENCE_EXPIRED`, `BLOCKING_ISSUE`처럼 결정적 코드로 설명합니다. 불허 지식도 검토·이력 확인을 위해 저장할 수 있지만 출제 후보에는 넣지 않습니다. 문항 생성 단계에서는 그 문항이 요구하는 모든 핵심 Claim에 이 게이트를 다시 적용합니다.
 
@@ -375,10 +375,10 @@ GET /api/v1/knowledge/scopes/knowledge/claims/claim:demo:ready-only/eligibility?
 | 5. `OBJECTIVE_NOT_ALLOWED` | 개념에 요청 목표가 없음 |
 | 6. `NOT_STUDIED` | quiz_eligible=false, 조사/외부 수입 provenance, 또는 USER_AUTHORED의 현재 import 출처 참조가 유효하지 않음 |
 | 7. `STUDY_CONTENT_CHANGED` | 학습 선언의 hash가 현재 Claim 내용과 다름 |
-| 8. `APPROVAL_REQUIRED` | USER_APPROVED이며 아직 앱 승인 기능이 없음. Vault 선언만으로 허용하지 않음 |
+| 8. `APPROVAL_REQUIRED` | USER_APPROVED이며 현재 내용에 유효한 앱 승인이 없음. Vault 선언만으로 허용하지 않음 |
 | 9. `NOT_VERIFIED` | 현재 VERIFIED·양의 revision·record·동일 hash·근거·시각·저장한 검증 참조 조건을 충족하지 못함 |
 | 10. `EVIDENCE_EXPIRED` | valid_until이 DB 시각과 같거나 이전임 |
-| 11. `BLOCKING_ISSUE` | 현재 스냅샷의 차단 참조 또는 보존된 차단이 존재함 |
+| 11. `BLOCKING_ISSUE` | 현재 스냅샷의 차단 참조 또는 별도 학습 승인을 받지 않은 차단이 존재함 |
 
 ### 7.2 조회 일관성과 후속 연결
 

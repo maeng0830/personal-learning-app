@@ -383,14 +383,31 @@ def _save_history(session, ticket, validated, import_id, concepts, claims, old_c
         ]
     )
     session.flush()
-    existing_blocks = {
-        (b.claim_id, b.issue_id)
-        for b in session.scalars(
-            select(KnowledgeBlock).where(
-                KnowledgeBlock.vault_id == vault, KnowledgeBlock.claim_id.in_(claims)
+    existing_blocks = (
+        {
+            (b.claim_id, b.issue_id): b
+            for b in session.scalars(
+                select(KnowledgeBlock)
+                .where(
+                    KnowledgeBlock.vault_id == vault,
+                    KnowledgeBlock.claim_id.in_(old_claim_versions.keys()),
+                )
+                .execution_options(populate_existing=True)
             )
-        )
-    }
+        }
+        if old_claim_versions
+        else {}
+    )
+    # 승인 이력은 불변입니다. 내용 변경·누락·재차단 뒤 예전 hash로 돌아와도 자동 복구하지 않습니다.
+    for (key, issue), block in existing_blocks.items():
+        current = claims.get(key)
+        if block.study_import_id and (
+            not current
+            or not current["active"]
+            or current["claim_content_hash"] != old_claim_versions[key].content_hash
+            or issue in current["blocking_issue_refs"]
+        ):
+            block.study_import_id = None
     for key, value in claims.items():
         session.add_all(
             [

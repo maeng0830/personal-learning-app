@@ -18,7 +18,8 @@ from personal_learning_app.api.knowledge import (
     _input,
     knowledge_auth_boundary,
 )
-from personal_learning_app.knowledge import ExportScope
+from personal_learning_app.correction_study import StudyDecision, review_study
+from personal_learning_app.knowledge import ExportScope, Identifier
 from personal_learning_app.knowledge_imports import KnowledgeImportError
 from personal_learning_app.knowledge_models import (
     KnowledgeSourceSnapshot,
@@ -158,6 +159,28 @@ def record_decision(
         issue, row = decide(session, issue_id, data)
         require_api_admin(request, session, write=True)
         return _summary(issue) | {"decision": _decision(row)}
+
+
+@router.get("/issues/{issue_id}/study/{claim_id}")
+def study_detail(
+    issue_id: UUID, claim_id: Identifier, request: Request, database: ReadyDatabase
+) -> dict:
+    engine = database.engine.execution_options(isolation_level="REPEATABLE READ")
+    with Session(engine) as session, session.begin():
+        require_api_admin(request, session)
+        return review_study(session, issue_id, claim_id)
+
+
+@router.post("/issues/{issue_id}/study/{claim_id}", dependencies=[Depends(require_origin)])
+def approve_study(
+    issue_id: UUID, claim_id: Identifier, request: Request, database: ReadyDatabase, body: JsonBody
+) -> dict:
+    data = _input(StudyDecision, body)
+    with Session(database.engine) as session, session.begin():
+        require_api_admin(request, session, write=True)
+        result = review_study(session, issue_id, claim_id, data)
+        require_api_admin(request, session, write=True)
+        return result
 
 
 @router.get("/corrections/{request_id}")

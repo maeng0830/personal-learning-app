@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import CorrectionStudy from './CorrectionStudy'
 import { QuizRequestError } from './quiz-api'
 import {
   actions, decide, importReview, issueLabels, knowledge, parseInbox, parseIssue, requestLabels,
@@ -204,6 +205,8 @@ function Detail(props: Props & { issueId: string }) {
         <p className="help">수정 승인과 적용 완료만으로 학습 범위에 추가되지 않습니다.</p>
       </section>
       <Proposal issue={data} />
+      {data.status === 'RESOLVED' && data.request_status === 'COMPLETED' && !error &&
+        <CorrectionStudy {...props} key={data.version} issue={data} />}
       <Decisions {...props} enabled={props.enabled && !error} issue={data} refresh={refresh} />
     </>}
   </>

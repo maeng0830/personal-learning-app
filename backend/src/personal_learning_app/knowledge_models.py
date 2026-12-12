@@ -334,9 +334,46 @@ class KnowledgeClaimSource(Base):
     source_snapshot_id: Mapped[str] = mapped_column(Text, primary_key=True)
 
 
+class CorrectionStudyApproval(Base):
+    __tablename__ = "correction_study_approvals"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["import_id", "vault_id", "claim_id"],
+            [
+                "knowledge_claim_versions.import_id",
+                "knowledge_claim_versions.vault_id",
+                "knowledge_claim_versions.claim_id",
+            ],
+        ),
+        ForeignKeyConstraint(
+            ["vault_id", "issue_id"], ["review_issues.vault_id", "review_issues.issue_id"]
+        ),
+        CheckConstraint("content_hash ~ '^[0-9a-f]{64}$'", name="correction_study_hash"),
+    )
+    vault_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    claim_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    issue_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    import_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    request_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("review_decisions.request_id"))
+    content_hash: Mapped[str] = mapped_column(Text)
+    approved_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class KnowledgeBlock(Base):
     __tablename__ = "knowledge_blocks"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["vault_id", "claim_id", "issue_id", "study_import_id"],
+            [
+                "correction_study_approvals.vault_id",
+                "correction_study_approvals.claim_id",
+                "correction_study_approvals.issue_id",
+                "correction_study_approvals.import_id",
+            ],
+            name="knowledge_block_study",
+        ),
         ForeignKeyConstraint(
             ["first_seen_import_id", "vault_id", "claim_id"],
             [
@@ -351,6 +388,7 @@ class KnowledgeBlock(Base):
     claim_id: Mapped[str] = mapped_column(Text, primary_key=True)
     issue_id: Mapped[str] = mapped_column(Text, primary_key=True)
     first_seen_import_id: Mapped[UUID] = mapped_column(Uuid)
+    study_import_id: Mapped[UUID | None] = mapped_column(Uuid)
 
 
 class ReviewIssue(Base):
