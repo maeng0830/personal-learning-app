@@ -1,4 +1,6 @@
+import asyncio
 import importlib
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import timedelta
 from time import monotonic
@@ -15,10 +17,13 @@ from test_knowledge_recovery import database_state
 from test_knowledge_storage import apply, document_for, register
 
 from personal_learning_app.auth import initialize_admin, reset_password
+from personal_learning_app.db import Database
 from personal_learning_app.knowledge_imports import update_scope
 from personal_learning_app.learning_llm_testing import ScriptedLearningLlmClient, ScriptedStep
 from personal_learning_app.learning_models import DailySession
+from personal_learning_app.learning_worker import LearningWorker
 from personal_learning_app.quiz import session_window
+from personal_learning_app.quiz_today import generate_today
 from personal_learning_app.recovery import prepare_restore
 
 pytestmark = pytest.mark.integration
@@ -130,9 +135,38 @@ def quiz_runtime(database_settings, migrated_engine, monkeypatch):
     return p
 
 
+async def publish_quiz(p):
+    with Session(p.engine) as session, session.begin():
+        today, _ = generate_today(session, p.settings, p.llm, True)
+    database = Database(p.settings)
+    try:
+        worker = LearningWorker(database, p.settings, learning_llm=p.llm, budget_allowed=True)
+        # 앱의 백그라운드 worker가 시작되기 전에 같은 생성 경로를 순서대로 실행합니다.
+        for step in ("요청 등록", "대역 호출과 공개"):
+            if await worker.run_once():
+                pytest.fail(f"퀴즈 준비 중 {step} 단계가 실패했습니다.")
+    finally:
+        database.engine.dispose()
+    assert [purpose for purpose, _ in p.llm.calls] == ["QUIZ_GENERATION"]
+    with Session(p.engine) as session:
+        daily = session.get(DailySession, today["session"]["id"])
+        assert daily.generation_status == "READY" and daily.published_at is not None
+
+
+@pytest.fixture
+def published_quiz(quiz_runtime, chromium):
+    # 동기 Playwright가 사용하는 이벤트 루프와 분리합니다.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(asyncio.run, publish_quiz(quiz_runtime)).result()
+    yield from serve_quiz_browser(quiz_runtime, chromium)
+
+
 @pytest.fixture
 def quiz_browser(quiz_runtime, chromium):
-    p = quiz_runtime
+    yield from serve_quiz_browser(quiz_runtime, chromium)
+
+
+def serve_quiz_browser(p, chromium):
     with serve_browser_app(p.settings, learning_llm=p.llm, scripted_generation_allowed=True) as (
         origin,
         app,
@@ -245,8 +279,8 @@ def test_focus_poll_and_date_change_never_start_generation(quiz_browser):
 
 
 @pytest.mark.parametrize("committed", [False, True])
-def test_uncertain_submission_freezes_input_and_preserves_one_effect(quiz_browser, committed):
-    p = quiz_browser
+def test_uncertain_submission_freezes_input_and_preserves_one_effect(published_quiz, committed):
+    p = published_quiz
     page = open_quiz(p)
     attempts = []
 
@@ -281,8 +315,8 @@ def test_uncertain_submission_freezes_input_and_preserves_one_effect(quiz_browse
     assert len(database_state(p.engine)["responses"]) == 1
 
 
-def test_two_tabs_conflicting_submissions_show_saved_server_answer(quiz_browser):
-    p = quiz_browser
+def test_two_tabs_conflicting_submissions_show_saved_server_answer(published_quiz):
+    p = published_quiz
     page = open_quiz(p)
     second = p.context.new_page()
     second.goto(f"/quiz/{p.daily_id}")
@@ -319,8 +353,8 @@ def test_two_tabs_conflicting_submissions_show_saved_server_answer(quiz_browser)
         expect(card.locator("dd").first).to_have_text(saved)
 
 
-def test_permanent_invalidation_hides_question_and_result(quiz_browser):
-    p = quiz_browser
+def test_permanent_invalidation_hides_question_and_result(published_quiz):
+    p = published_quiz
     page = open_quiz(p)
     card = page.locator("article").first
     fill_answer(card)
@@ -353,8 +387,8 @@ def test_permanent_invalidation_hides_question_and_result(quiz_browser):
     assert len(p.submissions) == 1
 
 
-def test_item_invalidation_precedes_list_and_summary(quiz_browser):
-    p = quiz_browser
+def test_item_invalidation_precedes_list_and_summary(published_quiz):
+    p = published_quiz
     page = open_quiz(p)
     card = page.locator("article").first
     fill_answer(card)
@@ -394,8 +428,8 @@ def test_item_invalidation_precedes_list_and_summary(quiz_browser):
 
 
 @pytest.mark.parametrize("renewal", ["logout_login", "session_rotation"])
-def test_late_answer_unauthorized_cannot_expire_new_login(quiz_browser, renewal):
-    p = quiz_browser
+def test_late_answer_unauthorized_cannot_expire_new_login(published_quiz, renewal):
+    p = published_quiz
     page = open_quiz(p)
     page.locator("article").last.get_by_role("textbox").fill("이전 인증의 초안입니다.")
     page.evaluate("""() => {
@@ -439,12 +473,12 @@ def test_late_answer_unauthorized_cannot_expire_new_login(quiz_browser, renewal)
     }""")
     expect(page.get_by_role("button", name="로그아웃", exact=True)).to_be_visible()
     expect(draft).to_have_value("새 인증에서 작성한 초안입니다.")
-    assert len(p.generations) == 1
+    assert not p.generations
     assert not database_state(p.engine)["responses"]
 
 
-def test_temporary_scope_block_stops_new_submissions(quiz_browser):
-    p = quiz_browser
+def test_temporary_scope_block_stops_new_submissions(published_quiz):
+    p = published_quiz
     page = open_quiz(p)
     card = page.locator("article").last
     card.get_by_role("textbox").fill("아직 저장하지 않은 답변입니다.")
@@ -460,8 +494,8 @@ def test_temporary_scope_block_stops_new_submissions(quiz_browser):
 
 
 @pytest.mark.parametrize("grading", ["UNCERTAIN", "FAILED"])
-def test_final_ungraded_is_visible_and_excluded_from_denominator(quiz_browser, grading):
-    p = quiz_browser
+def test_final_ungraded_is_visible_and_excluded_from_denominator(published_quiz, grading):
+    p = published_quiz
     p.grading = grading
     page = open_quiz(p)
     card = page.locator("article").last
@@ -473,8 +507,8 @@ def test_final_ungraded_is_visible_and_excluded_from_denominator(quiz_browser, g
     assert len(database_state(p.engine)["grading_attempts"]) == 1
 
 
-def test_outage_preserves_draft_and_recovery_does_not_generate(quiz_browser, monkeypatch):
-    p = quiz_browser
+def test_outage_preserves_draft_and_recovery_does_not_generate(published_quiz, monkeypatch):
+    p = published_quiz
     page = open_quiz(p)
     card = page.locator("article").last
     card.get_by_role("textbox").fill("연결이 끊겨도 유지할 답변입니다.")
@@ -487,11 +521,11 @@ def test_outage_preserves_draft_and_recovery_does_not_generate(quiz_browser, mon
     monkeypatch.setattr(p.app.state.database, "readiness_code", ready)
     page.get_by_role("button", name="다시 확인", exact=True).click()
     expect(card.get_by_role("textbox")).to_have_value("연결이 끊겨도 유지할 답변입니다.")
-    assert len(p.generations) == 1 and not p.submissions
+    assert not p.generations and not p.submissions
 
 
-def test_mobile_keyboard_and_auth_expiry_remove_private_learning_view(quiz_browser):
-    p = quiz_browser
+def test_mobile_keyboard_and_auth_expiry_remove_private_learning_view(published_quiz):
+    p = published_quiz
     p.page.set_viewport_size({"width": 390, "height": 844})
     page = open_quiz(p)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -532,8 +566,8 @@ def test_partial_and_empty_today_keep_truthful_state(quiz_browser, empty):
         assert len(p.generations) == 1
 
 
-def test_previous_day_quiz_is_read_only_without_starting_today(quiz_browser):
-    p = quiz_browser
+def test_previous_day_quiz_is_read_only_without_starting_today(published_quiz):
+    p = published_quiz
     page = open_quiz(p)
     p.now += timedelta(days=1)
     page.evaluate("window.dispatchEvent(new Event('focus'))")
@@ -542,7 +576,7 @@ def test_previous_day_quiz_is_read_only_without_starting_today(quiz_browser):
     ).to_be_visible(timeout=10000)
     for button in page.get_by_role("button", name="답변 제출", exact=True).all():
         expect(button).to_be_disabled()
-    assert len(p.generations) == 1 and not p.submissions
+    assert not p.generations and not p.submissions
     assert not database_state(p.engine)["responses"]
 
 
@@ -561,8 +595,8 @@ def test_restore_state_is_displayed_without_automatic_resume(quiz_browser):
     assert len(p.generations) == 1 and not p.submissions
 
 
-def test_late_authenticated_read_cannot_restore_view_after_logout(quiz_browser):
-    p = quiz_browser
+def test_late_authenticated_read_cannot_restore_view_after_logout(published_quiz):
+    p = published_quiz
     page = open_quiz(p)
     page.evaluate("""() => {
       const original = window.fetch;
@@ -589,7 +623,7 @@ def test_late_authenticated_read_cannot_restore_view_after_logout(quiz_browser):
     }""")
     expect(page.get_by_label("관리자 비밀번호")).to_be_visible()
     expect(page.get_by_role("heading", name="오늘의 문제 풀기", exact=True)).not_to_be_visible()
-    assert len(p.generations) == 1
+    assert not p.generations
 
 
 def test_generation_exhaustion_does_not_offer_questions_or_repeat_post(quiz_browser):
