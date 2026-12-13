@@ -95,7 +95,7 @@ def live_path(available, migrated_engine, monkeypatch):
 
     monkeypatch.setattr(httpx2, "AsyncHTTPTransport", lambda **kw: httpx2.MockTransport(respond))
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
-    monkeypatch.setenv("OPENAI_EXECUTION_APPROVAL", "free-count-data-and-paid-approved")
+    monkeypatch.setenv("OPENAI_EXECUTION_APPROVAL", "count-cost-risk-data-and-paid-approved")
     assert client.put(QUIZ, json=BODY).status_code == 200
     assert client.get(TODAY).json()["reason"] == "NOT_CONFIGURED"
     assert client.put(GRADE, json=BODY).status_code == 200

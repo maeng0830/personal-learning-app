@@ -22,7 +22,7 @@ from personal_learning_app.learning_llm import (
     LearningLlmError,
     TokenUsage,
 )
-from personal_learning_app.openai_client import OpenAILearningLlmClient
+from personal_learning_app.openai_client import OpenAILearningLlmClient, execution_approved
 from personal_learning_app.openai_request import (
     PRICES,
     InputCount,
@@ -44,6 +44,12 @@ SOL = "gpt-6.2-sol"
 @pytest.fixture(autouse=True)
 def fake_key(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
+
+
+@pytest.mark.parametrize("value", ["", "true", "free-count-data-and-paid-approved"])
+def test_execution_requires_explicit_count_cost_risk_approval(monkeypatch, value):
+    monkeypatch.setenv("OPENAI_EXECUTION_APPROVAL", value)
+    assert not execution_approved()
 
 
 def quiz():
