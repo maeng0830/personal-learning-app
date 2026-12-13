@@ -33,7 +33,7 @@ COUNT_TIMEOUT_SECONDS = 10
 
 
 def execution_approved() -> bool:
-    return os.environ.get("OPENAI_EXECUTION_APPROVAL") == "free-count-data-and-paid-approved"
+    return os.environ.get("OPENAI_EXECUTION_APPROVAL") == "count-cost-risk-data-and-paid-approved"
 
 
 def _client(timeout, transport=None):

@@ -89,11 +89,50 @@ docker compose exec app python -m personal_learning_app.admin reset-password
 
 설정 조회·저장에는 모델 호출이나 요금이 발생하지 않습니다. [설정 상태와 API](design/llm-execution.md#5-2-목적별-설정-관리)를 참고하세요. 두 목적의 설정과 키만으로는 외부 전송이 허용되지 않습니다.
 
-**운영 전송 허용은 기본적으로 꺼 둡니다.** 입력 토큰 계산의 무과금 여부와 [데이터 처리 조건](https://developers.openai.com/api/docs/guides/your-data), 계정의 모델 접근·가격·유료 호출 허용을 모두 확인한 운영자만 서버에 `OPENAI_EXECUTION_APPROVAL=free-count-data-and-paid-approved`를 지정합니다. 이 값은 운영자의 확인을 기록하는 설정입니다. 앱은 계약 조건을 자동으로 확인하지 않습니다. 현재 실제 모델과 계산 API를 사용한 검증은 대기 중입니다.
+**운영 전송은 기본 차단입니다.** 운영자가 [데이터 처리 조건](https://developers.openai.com/api/docs/guides/your-data), 프로젝트의 모델 접근 권한과 [단가](https://developers.openai.com/api/docs/pricing)를 검토하고, 자료 전송과 [입력 토큰 계산](https://developers.openai.com/api/docs/guides/token-counting)의 별도 과금 가능성 및 유료 모델 호출을 모두 수용할 때만 `OPENAI_EXECUTION_APPROVAL=count-cost-risk-data-and-paid-approved`를 설정합니다. 기존 `free-count-data-and-paid-approved` 값으로는 전송할 수 없습니다. 변경 전 실행 중이거나 대기 중인 작업을 확인합니다.
 
+- 앱은 모델 호출 시도별로 비용을 예약합니다. 계산 요청 자체의 별도 요금은 확인되지 않았으며 앱의 예약과 정산에 포함되지 않습니다. [앱 전용 키에 월 지출 한도](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)도 설정합니다. 공급자의 차단에는 지연이 있을 수 있습니다. 첫 주에는 같은 기간·프로젝트의 공급자 사용량과 앱 원장을 대조합니다. 별도 요금이 확인되면 전송을 끄고 예약 기준을 재검토합니다.
 - 계산 요청에도 문항별 검증 자료를 보내며, 주관식 채점에는 제출 답변도 포함됩니다. 계산 성공 후 같은 자료가 모델 요청에도 포함됩니다. 허용 또는 해제 시 위 2번 명령으로 앱을 다시 만듭니다. 해제하려면 서버의 변수를 비워 둡니다. 개발·테스트 Compose는 전송 승인을 비웁니다.
 - 허용 후 기존 실행 대기 작업은 재개될 수 있습니다. 새 출제는 실제 오늘 화면 진입 시 생성 POST로 시작합니다. 기동이나 설정 저장, 조회만으로 새 세션을 만들지 않습니다. 계산 실패는 자동 재전송하지 않으며, 출제는 공개 가능한 문항만 남기거나 당일 종료하고 채점은 답변을 보존해 최종 미채점으로 표시합니다.
 - **이번 달 공용 예산**에서 서울 기준 월 한도 USD 10, 확정·조정액, 미확정 예약과 잔액을 확인합니다. 미확정 예약도 잔액에서 차감합니다. 비용 대조 안내가 보이면 아래 복원 비용 확인 절차를 따릅니다. 잔액이 양수여도 호출 상한을 예약할 수 없으면 전송을 보류합니다.
+
+### 모델 호출별 토큰과 비용 조회
+
+아래 명령은 운영 DB에서 최근 모델 호출 시도 20건을 읽습니다. 앱의 DB 계정으로 실행하며 키·문항·답변·근거 본문은 출력하지 않습니다. 재시도는 각각 한 행이고 여러 문항을 묶은 한 번의 시도도 한 행입니다.
+
+```bash
+docker compose exec -T db sh -ec 'exec psql -X -v ON_ERROR_STOP=1 -U "$APP_DB_USER" -d "$POSTGRES_DB"' <<'SQL'
+BEGIN READ ONLY;
+SELECT r.reserved_at AT TIME ZONE 'Asia/Seoul' AS time_kst, r.attempt_id,
+       r.call_snapshot #>> '{policy,purpose}' AS purpose,
+       r.call_snapshot #>> '{policy,model}' AS model,
+       last_event.status AS event_status, last_event.http_status, last_event.error_code,
+       r.call_snapshot ->> 'input_token_bound' AS counted_input,
+       e.receipt #>> '{usage,input_tokens}' AS input_tokens,
+       e.receipt #>> '{usage,output_tokens}' AS output_tokens,
+       e.receipt #>> '{usage,cached_tokens}' AS cached_tokens,
+       e.receipt #>> '{usage,reasoning_tokens}' AS reasoning_tokens,
+       r.reserved_usd, e.amount_usd AS settled_usd, a.amount_usd AS reconciled_usd
+FROM llm_reservations r
+LEFT JOIN llm_cost_events e ON e.attempt_id = r.attempt_id AND e.status = 'SETTLED'
+LEFT JOIN LATERAL (
+    SELECT status, receipt ->> 'http_status' AS http_status, error_code
+    FROM llm_cost_events WHERE attempt_id = r.attempt_id
+    ORDER BY recorded_at DESC, occurrence DESC, status LIMIT 1
+) last_event ON true
+LEFT JOIN LATERAL (
+    SELECT amount_usd FROM llm_attempt_checks
+    WHERE attempt_id = r.attempt_id ORDER BY review_no DESC LIMIT 1
+) a ON true
+ORDER BY r.reserved_at DESC, r.attempt_id LIMIT 20;
+COMMIT;
+SQL
+```
+
+- `event_status`는 마지막 비용 이벤트이며 비어 있으면 아직 이벤트가 기록되지 않은 상태입니다. `http_status`와 `error_code`는 해당 응답의 HTTP 상태와 앱의 오류 분류입니다. 예를 들어 `429`와 `PERMANENT_ERROR`만으로는 거절 사유나 실제 청구액을 확정할 수 없습니다.
+- `counted_input`은 사전 계산값입니다. `input_tokens`와 `output_tokens`는 정산된 응답의 사용량입니다. 캐시 읽기는 입력에, 추론은 출력에 이미 포함됩니다.
+- 비용 원장에서는 수동 대조액(`reconciled_usd`), 사용량과 단가로 계산한 정산액(`settled_usd`), 미확정 예약액(`reserved_usd`) 순으로 처음 값이 있는 열 하나만 사용합니다. 정산액이 비어 있어도 무료로 간주하지 않습니다. 과금 이상 여부는 관리자 예산 화면에서 확인하며, 복원 시 월별 조정액은 개별 시도에 배분하지 않습니다.
+- `llm_input_counts`는 논리 요청별 계산 의도와 본문 해시, 성공 시 입력 토큰 수를 보존합니다. 계산 결과를 재사용한 재시도도 있으므로 위 표의 행 수로 계산 API 호출 수를 추정하지 않습니다. 계산 후 모델 예약에 이르지 못한 요청은 위 표에 나타나지 않습니다.
 
 ### 검토 파일과 승인 요청
 

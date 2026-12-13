@@ -26,6 +26,7 @@ def test_missing_key_and_empty_selection(quiz_browser, monkeypatch):
     expect(page.get_by_role("alert")).to_contain_text("OPENAI_API_KEY")
     budget = page.get_by_role("region", name="이번 달 공용 예산")
     expect(budget).to_contain_text("서버에서 외부 전송을 차단")
+    expect(budget).to_contain_text("계산에 별도 요금이 발생하면 위 예산에 포함되지 않습니다")
     expect(budget.locator("dd")).to_have_text(["10", "0", "0", "10"])
     expect(page.get_by_text("미설정", exact=True)).to_have_count(2)
     for name in ("퀴즈 출제", "주관식 채점"):
