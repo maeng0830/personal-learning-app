@@ -161,3 +161,72 @@ def test_explicit_refresh_preserves_draft_and_previous_list(quiz_browser, monkey
     expect(page.get_by_text("목록 갱신 실패", exact=False)).to_be_visible()
     expect(region.locator("select option")).to_have_text(["모델 선택", "gpt-6.2-sol"])
     assert len(calls) == 2 and not quiz_browser.llm.calls
+
+
+def test_usage_month_and_reload_do_not_generate(quiz_browser):
+    p = quiz_browser
+    page = p.page
+    page.set_viewport_size({"width": 360, "height": 800})
+    page.goto("/settings/usage")
+    browser_login(page)
+    expect(page.get_by_role("heading", name="호출 시도 0건")).to_be_visible()
+    heading = page.locator("#usage-month")
+    current = heading.inner_text()
+    page.get_by_role("button", name="이전 달").click()
+    expect(heading).not_to_have_text(current)
+    expect(page.get_by_role("button", name="다음 달")).to_be_enabled()
+    page.get_by_role("button", name="이번 달").click()
+    expect(heading).to_have_text(current)
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    page.reload()
+    expect(page.get_by_text("이 달에 비용을 예약한 호출이 없습니다.")).to_be_visible()
+    assert not p.generations and not p.submissions and not p.llm.calls
+
+
+def test_usage_review_and_pending_details(quiz_browser):
+    page = quiz_browser.page
+    page.set_viewport_size({"width": 360, "height": 800})
+
+    def pending(route):
+        report = route.fetch().json()
+        report["budget"].update(
+            reserved_usd="0.06", remaining_usd="9.94", reconciliation_required=True
+        )
+        report["count"] = 1
+        shared = dict(
+            purpose="QUIZ_GENERATION",
+            model="gpt-6.2-sol",
+            input_tokens=None,
+            output_tokens=None,
+            amount_usd="0.06",
+        )
+        report["groups"] = [
+            dict(shared, day=report["budget"]["month"] + "-01", count=1, pending_usd="0.06")
+        ]
+        report["attempts"] = [
+            dict(
+                shared,
+                attempt_id="example-id",
+                reserved_at=report["budget"]["month"] + "-01T01:00:00Z",
+                source="PENDING",
+                review_required=True,
+                http_status=429,
+                error_code="PERMANENT_ERROR",
+                counted_input=8000,
+                cached_tokens=None,
+                cache_write_tokens=None,
+                reasoning_tokens=None,
+                reserved_usd="0.06",
+                settled_usd=None,
+            )
+        ]
+        route.fulfill(json=report)
+
+    page.route("**/llm/usage?*", pending)
+    page.goto("/settings/usage")
+    browser_login(page)
+    page.get_by_text("추가 대조 필요 · 비용 확인 중 · 0.06 USD").click()
+    expect(page.get_by_text("HTTP 429", exact=False)).to_be_visible()
+    expect(page.get_by_text("사전 계산 입력 8,000", exact=False)).to_be_visible()
+    expect(page.get_by_text("응답 기준 정산 미확인", exact=False)).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

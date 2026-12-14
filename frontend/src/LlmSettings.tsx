@@ -1,3 +1,5 @@
+import { readBudget } from './budget'
+import { Link } from './Navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useApiQuery } from './useApiQuery'
@@ -23,20 +25,11 @@ type Settings = { key_available: boolean; models: string[]; policies: Record<Pur
 type Props = { enabled: boolean; csrf: string; onExpired: () => void }
 
 function parseBudget(value: unknown) {
-  required(object(value) && typeof value.month === 'string' && /^\d{4}-\d{2}$/.test(value.month)
-    && typeof value.execution_approved === 'boolean' && typeof value.reconciliation_required === 'boolean')
-  function amount(raw: unknown) {
-    required(typeof raw === 'string' && /^\d+(\.\d+)?$/.test(raw))
-    return raw.includes('.') ? raw.replace(/0+$/, '').replace(/\.$/, '') : raw
-  }
-  return {
-    month: value.month, limit: amount(value.limit_usd), remaining: amount(value.remaining_usd),
-    settled: amount(value.settled_usd), reserved: amount(value.reserved_usd),
-    approved: value.execution_approved, held: value.reconciliation_required,
-  }
+  required(object(value) && typeof value.execution_approved === 'boolean')
+  return { ...readBudget(value), approved: value.execution_approved }
 }
 
-function Budget({ enabled, onExpired }: Props) {
+function Budget({ enabled, onExpired, navigate }: Props & { navigate: (path: string) => void }) {
   const { data, error, refresh } = useApiQuery('/api/v1/llm/budget', parseBudget, enabled, onExpired)
   return <section aria-labelledby="budget-title">
     <h2 id="budget-title">이번 달 공용 예산</h2>
@@ -49,6 +42,7 @@ function Budget({ enabled, onExpired }: Props) {
           <div><dt>미확정 예약</dt><dd>{data.reserved}</dd></div>
           <div><dt>남은 예산</dt><dd>{data.remaining}</dd></div>
         </dl>
+        <Link path="/settings/usage" navigate={navigate}>호출별 사용량 확인</Link>
         {data.held && <p className="error-notice">비용 대조가 필요합니다. 복구 절차를 마칠 때까지 새 호출을 보류합니다.</p>}
         {data.remaining === '0' && <p>남은 예산이 없어 새 호출을 할 수 없습니다.</p>}
         <p>{data.approved
@@ -190,7 +184,7 @@ function PolicyForm({ purpose, settings, enabled, csrf, onExpired, update }: Pro
   </section>
 }
 
-export default function LlmSettings(props: Props) {
+export default function LlmSettings(props: Props & { navigate: (path: string) => void }) {
   const { enabled, onExpired } = props
   const [data, setData] = useState<Settings | null>(null)
   const updateModels = useCallback((models: string[]) => setData(previous => previous && { ...previous, models }), [])

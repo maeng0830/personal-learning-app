@@ -38,6 +38,7 @@ from personal_learning_app.recovery_jobs import plan_recovery, resume_recovery
 
 pytestmark = pytest.mark.integration
 BUDGET = "/api/v1/llm/budget"
+USAGE = "/api/v1/llm/usage"
 
 
 @pytest.fixture
@@ -128,6 +129,7 @@ def answer(p):
 
 
 def test_budget_auth(knowledge_client):
+    assert_error(knowledge_client.get(USAGE), 401, "AUTH_REQUIRED")
     assert_error(knowledge_client.get(BUDGET), 401, "AUTH_REQUIRED")
 
 
@@ -157,6 +159,23 @@ def test_snapshot_and_committed_reservation_for_both_calls(live_path):
     assert Decimal(view["settled_usd"]) == Decimal("0.00262")
     assert Decimal(view["reserved_usd"]) == 0
     assert Decimal(view["remaining_usd"]) == Decimal("9.99738")
+    for invalid in ("month=2026-13", "page=0", "page=1&page=2", "key=x"):
+        assert_error(p.api.get(f"{USAGE}?{invalid}"), 422, "INVALID_INPUT")
+    report = p.api.get(USAGE).json()
+    assert report["budget"] | {"execution_approved": True} == view
+    assert report["count"] == len(report["groups"]) == len(report["attempts"]) == 2
+    assert p.api.get(f"{USAGE}?month={view['month']}&page=2").json()["attempts"] == []
+    assert {a["purpose"] for a in report["attempts"]} == {"QUIZ_GENERATION", "SUBJECTIVE_GRADING"}
+    for row in report["attempts"]:
+        assert row["source"] == "SETTLED" and row["model"] == LUNA
+        assert row["http_status"] == 200 and row["counted_input"] == 8000
+        assert row["input_tokens"] == 6000 and row["output_tokens"] == 1500
+        assert row["cached_tokens"] == 1000 and row["reasoning_tokens"] == 300
+    assert sum(Decimal(row["amount_usd"]) for row in report["groups"]) == Decimal("0.00262")
+    assert not any(
+        word in str(report) for word in (KEY, "resp_", "가상 문제", "call_snapshot", "receipt")
+    )
+    assert len(p.calls) == 4 and database_state(p.engine) == db
 
 
 def test_count_failure_closes_without_model_or_retry(live_path):
@@ -278,6 +297,8 @@ def test_cost_review_pauses_paid_grading_before_claim(live_path):
     with Session(p.engine) as session, session.begin():
         llm_budget.record_cost(session, attempt, OpenAIAttempt(model="unexpected"))
     assert p.api.get(BUDGET).json()["reconciliation_required"]
+    row = p.api.get(USAGE).json()["attempts"][0]
+    assert row["review_required"] and row["source"] == "SETTLED"
     before = database_state(p.engine)
     tick(p)
     assert database_state(p.engine) == before and len(p.calls) == 2
@@ -330,6 +351,11 @@ def test_retry_uses_original_count_and_new_reservation_after_restart(live_path, 
     assert [flag for flag, _ in p.calls] == [True, False, True, False, False]
     assert p.calls[-2] == p.calls[-1]
     assert len(db["llm_reservations"]) == 3
+    report = p.api.get(USAGE).json()
+    assert report["count"] == 3
+    (pending,) = [a for a in report["attempts"] if a["source"] == "PENDING"]
+    assert pending["input_tokens"] is None and pending["settled_usd"] is None
+    assert Decimal(pending["amount_usd"]) == Decimal("0.005096")
     assert db["grading_outcomes"][0]["score"] == 2
     assert Decimal(p.api.get(BUDGET).json()["reserved_usd"]) == Decimal("0.005096")
 

@@ -8,7 +8,7 @@ from typing import get_args
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, func, or_, select, text, true, union_all
+from sqlalchemy import BigInteger, and_, func, or_, select, text, true, union_all
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -46,7 +46,7 @@ from personal_learning_app.quiz_storage import QuizStorageError, _lock_control, 
 SEOUL = ZoneInfo("Asia/Seoul")
 
 
-def _attempt_costs():
+def _attempt_costs(*, details=False):
     key = LlmReservation.attempt_id
     # 0은 미확정 대조, 양수는 해당 회차까지 검토한 금액입니다.
     latest = (
@@ -56,11 +56,30 @@ def _attempt_costs():
         .limit(1)
         .lateral()
     )
+    # 정산 전에도 응답에 남은 토큰 수를 표시합니다. 늦은 정산이 오면 같은 시도는 한 번만 셉니다.
+    partial = (
+        select(LlmCostEvent.receipt)
+        .where(LlmCostEvent.attempt_id == key, LlmCostEvent.status == "UNCONFIRMED")
+        .correlate(LlmReservation)
+        .scalar_subquery()
+    )
+    extra = (
+        (
+            LlmReservation.reserved_usd,
+            LlmReservation.call_snapshot,
+            func.coalesce(LlmCostEvent.receipt, partial).label("receipt"),
+            LlmCostEvent.amount_usd.label("settled"),
+            latest.c.amount_usd.label("checked"),
+        )
+        if details
+        else ()
+    )
     return (
         select(
             key,
             LlmReservation.month,
             LlmReservation.reserved_at,
+            *extra,
             func.coalesce(
                 latest.c.amount_usd, LlmCostEvent.amount_usd, LlmReservation.reserved_usd
             ).label("amount"),
@@ -130,8 +149,8 @@ def reconciliation_required(session, control):
     )
 
 
-def budget_view(session, control):
-    month = _now(session).astimezone(SEOUL).date().replace(day=1)
+def budget_view(session, control, month=None):
+    month = month or _now(session).astimezone(SEOUL).date().replace(day=1)
     total = committed_cost(session, month)
     attempts = _attempt_costs().subquery()
     pending = session.scalar(
@@ -145,6 +164,115 @@ def budget_view(session, control):
         "remaining_usd": format(max(Decimal(0), MONTHLY_LIMIT - total), "f"),
         "reconciliation_required": reconciliation_required(session, control),
     }
+
+
+def usage_view(session, control, month, page):
+    current = _now(session).astimezone(SEOUL).date().replace(day=1)
+    month = month or current
+    budget = budget_view(session, control, month)
+    ledger = _attempt_costs(details=True).where(LlmReservation.month == month).subquery()
+    rows = ledger.c
+    policy = rows.call_snapshot["policy"]
+    usage = rows.receipt["usage"]
+    day = func.date(func.timezone("Asia/Seoul", rows.reserved_at)).label("day")
+    purpose = policy["purpose"].astext.label("purpose")
+    model = policy["model"].astext.label("model")
+    groups = session.execute(
+        select(
+            day,
+            purpose,
+            model,
+            func.count().label("count"),
+            func.sum(rows.amount).label("amount"),
+            func.sum(rows.amount).filter(rows.pending).label("pending"),
+            func.sum(usage["input_tokens"].as_integer()).label("inputs"),
+            func.sum(usage["output_tokens"].as_integer()).label("outputs"),
+        )
+        .group_by(day, purpose, model)
+        .order_by(day.desc(), purpose, model)
+    ).all()
+    last = (
+        select(
+            LlmCostEvent.receipt["http_status"].as_integer().label("http_status"),
+            LlmCostEvent.error_code,
+        )
+        .where(LlmCostEvent.attempt_id == rows.attempt_id)
+        .order_by(
+            LlmCostEvent.recorded_at.desc(), LlmCostEvent.occurrence.desc(), LlmCostEvent.status
+        )
+        .limit(1)
+        .lateral()
+    )
+    reviews = _open_reviews().subquery()
+    size = 20
+    attempts = session.execute(
+        select(
+            rows.attempt_id,
+            rows.reserved_at,
+            purpose,
+            model,
+            last.c.http_status,
+            last.c.error_code,
+            rows.attempt_id.in_(select(reviews.c.attempt_id)).label("review_required"),
+            rows.call_snapshot["input_token_bound"].as_integer().label("counted_input"),
+            *(
+                usage[name].astext.cast(BigInteger).label(name)
+                for name in (
+                    "input_tokens",
+                    "output_tokens",
+                    "cached_tokens",
+                    "cache_write_tokens",
+                    "reasoning_tokens",
+                )
+            ),
+            rows.reserved_usd,
+            rows.amount.label("amount_usd"),
+            rows.checked.is_not(None).label("checked"),
+            rows.settled.label("settled_usd"),
+        )
+        .select_from(ledger)
+        .outerjoin(last, true())
+        .order_by(rows.reserved_at.desc(), rows.attempt_id)
+        .offset((page - 1) * size)
+        .limit(size)
+    ).mappings()
+    # 월 조정액은 개별 시도와 연결되지 않으며 확정액에 이미 포함되어 있습니다.
+    adjustment = (
+        Decimal(budget["settled_usd"])
+        + Decimal(budget["reserved_usd"])
+        - sum(group.amount for group in groups)
+    )
+    return {
+        "budget": budget,
+        "current_month": current.strftime("%Y-%m"),
+        "adjustment_usd": format(adjustment, "f"),
+        "count": sum(group.count for group in groups),
+        "page_size": size,
+        "groups": [
+            {
+                "day": g.day,
+                "purpose": g.purpose,
+                "model": g.model,
+                "count": g.count,
+                "amount_usd": format(g.amount, "f"),
+                "pending_usd": format(g.pending or 0, "f"),
+                "input_tokens": g.inputs,
+                "output_tokens": g.outputs,
+            }
+            for g in groups
+        ],
+        "attempts": [_usage_attempt(dict(row)) for row in attempts],
+    }
+
+
+def _usage_attempt(row):
+    checked = row.pop("checked")
+    settled = row["settled_usd"] is not None
+    row["source"] = "CHECKED" if checked else "SETTLED" if settled else "PENDING"
+    for name in ("reserved_usd", "amount_usd", "settled_usd"):
+        if row[name] is not None:
+            row[name] = format(row[name], "f")
+    return row
 
 
 def _lock_ledger(session):

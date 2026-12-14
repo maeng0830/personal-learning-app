@@ -9,6 +9,7 @@ import Help from './Help'
 import { Link } from './Navigation'
 import KnowledgeSync from './KnowledgeSync'
 import ReviewInbox from './ReviewInbox'
+import LlmUsage from './LlmUsage'
 import LlmSettings from './LlmSettings'
 import { useApiQuery } from './useApiQuery'
 
@@ -458,6 +459,7 @@ export default function QuizLearning(props: Props) {
       : path === '/history' ? <HistoryPage {...props} search={params === undefined ? '' : `?${params}`} />
       : path === '/learning' ? <LearningSummaryPage {...props} />
       : path === '/knowledge/sync' ? <KnowledgeSync {...props} />
+      : path === '/settings/usage' ? <LlmUsage {...props} />
       : path === '/settings/llm' ? <LlmSettings {...props} />
       : review ? <ReviewInbox {...props} issueId={review[1]} />
       : match ? <SessionPage {...props} sessionId={match[1]} results={Boolean(match[2])} />

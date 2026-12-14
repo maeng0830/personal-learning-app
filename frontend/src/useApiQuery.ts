@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { QuizRequestError, apiRequest } from './quiz-api'
 
 export function useApiQuery<T>(path: string, parse: (value: unknown) => T, enabled: boolean,
-  onExpired: () => void, onData?: (value: T) => void) {
+  onExpired: () => void, onData?: (value: T) => void, poll = true) {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<Error | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -26,7 +26,7 @@ export function useApiQuery<T>(path: string, parse: (value: unknown) => T, enabl
         }
       } finally {
         pending = false
-        if (!controller.signal.aborted) timer = window.setTimeout(() => { void load() }, 3000)
+        if (poll && !controller.signal.aborted) timer = window.setTimeout(() => { void load() }, 3000)
       }
     }
     function visible() { if (document.visibilityState === 'visible') void load() }
@@ -39,6 +39,6 @@ export function useApiQuery<T>(path: string, parse: (value: unknown) => T, enabl
       window.removeEventListener('focus', visible)
       document.removeEventListener('visibilitychange', visible)
     }
-  }, [path, parse, enabled, onExpired, onData, attempt])
+  }, [path, parse, enabled, onExpired, onData, attempt, poll])
   return { data, error, refresh }
 }

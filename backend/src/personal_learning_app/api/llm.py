@@ -1,7 +1,8 @@
 """관리자 전용 목적별 LLM 설정입니다. 명시적 모델 목록 갱신만 외부 조회를 수행합니다."""
 
 import asyncio
-from datetime import UTC, datetime
+import re
+from datetime import UTC, date, datetime
 from hashlib import sha256
 from typing import Annotated, get_args
 
@@ -21,7 +22,7 @@ from personal_learning_app.api.auth import (
 )
 from personal_learning_app.auth import AuthError
 from personal_learning_app.learning_models import LearningControl, LlmModelCatalog, LlmPolicy
-from personal_learning_app.llm_budget import budget_view
+from personal_learning_app.llm_budget import budget_view, usage_view
 from personal_learning_app.openai_client import execution_approved, list_models, openai_api_key
 from personal_learning_app.openai_request import Model, OpenAIPolicy, Purpose
 
@@ -54,6 +55,30 @@ def get_budget(request: Request, database: ReadyDatabase) -> dict:
         result = budget_view(session, session.get(LearningControl, 1))
         require_api_admin(request, session)
         return result | {"execution_approved": execution_approved()}
+
+
+@router.get("/usage")
+def get_usage(request: Request, database: ReadyDatabase) -> dict:
+    engine = database.engine.execution_options(isolation_level="REPEATABLE READ")
+    with Session(engine) as session, session.begin():
+        require_api_admin(request, session)
+        params = request.query_params
+        month, page = params.get("month"), params.get("page", "1")
+        if (
+            set(params) - {"month", "page"}
+            or len(params.multi_items()) != len(params)
+            or (month is not None and not re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", month))
+            or not re.fullmatch(r"[1-9][0-9]{0,5}", page)
+        ):
+            raise AuthError(422, "INVALID_INPUT", "조회할 월과 페이지를 확인해 주세요.")
+        result = usage_view(
+            session,
+            session.get(LearningControl, 1),
+            date.fromisoformat(month + "-01") if month else None,
+            int(page),
+        )
+        require_api_admin(request, session)
+        return result
 
 
 def _digest(key: str) -> str:
