@@ -234,6 +234,11 @@ def test_incomplete_usage_cannot_be_replaced_with_different_totals(ledger):
         value = receipt(usage=partial, cost_unconfirmed=True)
         assert record_cost(session, attempt_id, value).status == "UNCONFIRMED"
         assert committed_cost(session, DECEMBER) == Decimal("0.06")
+        report = llm_budget.usage_view(session, session.get(LearningControl, 1), DECEMBER, 1)
+        (attempt,) = report["attempts"]
+        assert attempt["input_tokens"] == 6000 and attempt["output_tokens"] == 1500
+        assert attempt["source"] == "PENDING" and attempt["cached_tokens"] is None
+        assert report["groups"][0]["input_tokens"] == 6000
     other = _usage(
         dict(
             input_tokens=5000,
@@ -247,6 +252,9 @@ def test_incomplete_usage_cannot_be_replaced_with_different_totals(ledger):
     with Session(engine) as session, session.begin():
         assert record_cost(session, attempt_id, receipt()).amount == Decimal("0.0261")
         assert committed_cost(session, DECEMBER) == Decimal("0.0261")
+        report = llm_budget.usage_view(session, session.get(LearningControl, 1), DECEMBER, 1)
+        assert report["count"] == 1 and report["groups"][0]["input_tokens"] == 6000
+        assert report["attempts"][0]["cached_tokens"] == 1000
 
 
 def test_reject_unsafe_metadata_and_invalid_transaction_before_charging(ledger):

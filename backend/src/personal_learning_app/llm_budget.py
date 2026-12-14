@@ -8,7 +8,7 @@ from typing import get_args
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, func, or_, select, text, true, union_all
+from sqlalchemy import BigInteger, and_, func, or_, select, text, true, union_all
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -56,11 +56,18 @@ def _attempt_costs(*, details=False):
         .limit(1)
         .lateral()
     )
+    # 정산 전에도 응답에 남은 토큰 수를 표시합니다. 늦은 정산이 오면 같은 시도는 한 번만 셉니다.
+    partial = (
+        select(LlmCostEvent.receipt)
+        .where(LlmCostEvent.attempt_id == key, LlmCostEvent.status == "UNCONFIRMED")
+        .correlate(LlmReservation)
+        .scalar_subquery()
+    )
     extra = (
         (
             LlmReservation.reserved_usd,
             LlmReservation.call_snapshot,
-            LlmCostEvent.receipt,
+            func.coalesce(LlmCostEvent.receipt, partial).label("receipt"),
             LlmCostEvent.amount_usd.label("settled"),
             latest.c.amount_usd.label("checked"),
         )
@@ -209,7 +216,7 @@ def usage_view(session, control, month, page):
             rows.attempt_id.in_(select(reviews.c.attempt_id)).label("review_required"),
             rows.call_snapshot["input_token_bound"].as_integer().label("counted_input"),
             *(
-                usage[name].as_integer().label(name)
+                usage[name].astext.cast(BigInteger).label(name)
                 for name in (
                     "input_tokens",
                     "output_tokens",

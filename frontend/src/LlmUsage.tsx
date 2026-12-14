@@ -6,8 +6,8 @@ import { useApiQuery } from './useApiQuery'
 const sources = { CHECKED: '수동 대조', SETTLED: '정산 완료', PENDING: '비용 확인 중' }
 
 function tokens(value: unknown) {
-  required(value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0))
-  return value === null ? '미확인' : value.toLocaleString('ko-KR')
+  required(value === null || typeof value === 'number')
+  return value === null || !Number.isSafeInteger(value) || value < 0 ? '미확인' : value.toLocaleString('ko-KR')
 }
 
 function entry(row: Record<string, unknown>) {

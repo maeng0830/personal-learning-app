@@ -106,7 +106,7 @@ docker compose exec app python -m personal_learning_app.admin reset-password
 
 ### 모델 호출별 토큰과 비용 조회
 
-로그인 후 **사용량 및 비용**(`/settings/usage`)에서 월을 선택하고 호출을 펼치면 예약과 정산, 토큰 상세와 HTTP 상태를 볼 수 있습니다. `GET /api/v1/llm/usage`는 관리자 전용이며 `month=YYYY-MM`(기본 서울 이번 달), `page=1`(최근 순 20건)를 받습니다. 월 요약과 일자·목적·모델별 합계는 페이지와 관계없이 해당 월 전체를 기준으로 합니다. 토큰 합계는 정산된 사용량만 포함합니다. 공급자 조회나 유료 호출은 수행하지 않습니다.
+로그인 후 **사용량 및 비용**(`/settings/usage`)에서 월을 선택하고 호출을 펼치면 예약과 정산, 토큰 상세와 HTTP 상태를 볼 수 있습니다. `GET /api/v1/llm/usage`는 관리자 전용이며 `month=YYYY-MM`(기본 서울 이번 달), `page=1`(최근 순 20건)를 받습니다. 월 요약과 일자·목적·모델별 합계는 페이지와 관계없이 해당 월 전체를 기준으로 합니다. 정산 전이라도 미확정 응답에 기록된 토큰은 포함하며, 나중에 정산되면 정산 응답을 한 번만 셉니다. 공급자 조회나 유료 호출은 수행하지 않습니다.
 
 아래 명령은 운영 DB에서 최근 모델 호출 시도 20건을 읽습니다. 앱의 DB 계정으로 실행하며 키·문항·답변·근거 본문은 출력하지 않습니다. 재시도는 각각 한 행이고 여러 문항을 묶은 한 번의 시도도 한 행입니다.
 
@@ -118,13 +118,14 @@ SELECT r.reserved_at AT TIME ZONE 'Asia/Seoul' AS time_kst, r.attempt_id,
        r.call_snapshot #>> '{policy,model}' AS model,
        last_event.status AS event_status, last_event.http_status, last_event.error_code,
        r.call_snapshot ->> 'input_token_bound' AS counted_input,
-       e.receipt #>> '{usage,input_tokens}' AS input_tokens,
-       e.receipt #>> '{usage,output_tokens}' AS output_tokens,
-       e.receipt #>> '{usage,cached_tokens}' AS cached_tokens,
-       e.receipt #>> '{usage,reasoning_tokens}' AS reasoning_tokens,
+       coalesce(e.receipt, u.receipt) #>> '{usage,input_tokens}' AS input_tokens,
+       coalesce(e.receipt, u.receipt) #>> '{usage,output_tokens}' AS output_tokens,
+       coalesce(e.receipt, u.receipt) #>> '{usage,cached_tokens}' AS cached_tokens,
+       coalesce(e.receipt, u.receipt) #>> '{usage,reasoning_tokens}' AS reasoning_tokens,
        r.reserved_usd, e.amount_usd AS settled_usd, a.amount_usd AS reconciled_usd
 FROM llm_reservations r
 LEFT JOIN llm_cost_events e ON e.attempt_id = r.attempt_id AND e.status = 'SETTLED'
+LEFT JOIN llm_cost_events u ON u.attempt_id = r.attempt_id AND u.status = 'UNCONFIRMED'
 LEFT JOIN LATERAL (
     SELECT status, receipt ->> 'http_status' AS http_status, error_code
     FROM llm_cost_events WHERE attempt_id = r.attempt_id
@@ -140,7 +141,7 @@ SQL
 ```
 
 - `event_status`는 마지막 비용 이벤트이며 비어 있으면 아직 이벤트가 기록되지 않은 상태입니다. `http_status`와 `error_code`는 해당 응답의 HTTP 상태와 앱의 오류 분류입니다. 예를 들어 `429`와 `PERMANENT_ERROR`만으로는 거절 사유나 실제 청구액을 확정할 수 없습니다.
-- `counted_input`은 사전 계산값입니다. `input_tokens`와 `output_tokens`는 정산된 응답의 사용량입니다. 캐시 읽기는 입력에, 추론은 출력에 이미 포함됩니다.
+- `counted_input`은 사전 계산값입니다. `input_tokens`와 `output_tokens`는 응답에 기록된 사용량입니다. 비용이 미확정인 경우에도 토큰 수를 확인할 수 있습니다. 캐시 읽기는 입력에, 추론은 출력에 이미 포함됩니다.
 - 비용 원장에서는 수동 대조액(`reconciled_usd`), 사용량과 단가로 계산한 정산액(`settled_usd`), 미확정 예약액(`reserved_usd`) 순으로 처음 값이 있는 열 하나만 사용합니다. 정산액이 비어 있어도 무료로 간주하지 않습니다. 과금 이상 여부는 관리자 예산 화면에서 확인하며, 복원 시 월별 조정액은 개별 시도에 배분하지 않습니다.
 - `llm_input_counts`는 논리 요청별 계산 의도와 본문 해시, 성공 시 입력 토큰 수를 보존합니다. 계산 결과를 재사용한 재시도도 있으므로 위 표의 행 수로 계산 API 호출 수를 추정하지 않습니다. 계산 후 모델 예약에 이르지 못한 요청은 위 표에 나타나지 않습니다.
 
