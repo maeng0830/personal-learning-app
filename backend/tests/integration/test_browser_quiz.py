@@ -11,7 +11,7 @@ from learning_llm_helpers import generated_item, generation_response, grading_re
 from playwright.sync_api import expect
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from test_browser_auth import PASSWORD, browser_login, serve_browser_app
+from test_browser_auth import PASSWORD, browser_login, browser_logout, serve_browser_app
 from test_browser_auth import chromium as chromium
 from test_knowledge_recovery import database_state
 from test_knowledge_storage import apply, document_for, register
@@ -451,7 +451,7 @@ def test_late_answer_unauthorized_cannot_expire_new_login(published_quiz, renewa
     card.get_by_role("button", name="답변 제출", exact=True).click()
     page.wait_for_function("typeof window.releaseOldAnswer === 'function'")
     if renewal == "logout_login":
-        page.get_by_role("button", name="로그아웃", exact=True).click()
+        browser_logout(page)
         expect(page.get_by_label("관리자 비밀번호")).to_be_visible()
         browser_login(page)
     else:
@@ -472,7 +472,7 @@ def test_late_answer_unauthorized_cannot_expire_new_login(published_quiz, renewa
       window.releaseOldAnswer();
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     }""")
-    expect(page.get_by_role("button", name="로그아웃", exact=True)).to_be_visible()
+    expect(page.get_by_text("내 계정", exact=True)).to_be_visible()
     expect(draft).to_have_value("새 인증에서 작성한 초안입니다.")
     assert not p.generations
     assert not database_state(p.engine)["responses"]
@@ -616,7 +616,7 @@ def test_late_authenticated_read_cannot_restore_view_after_logout(published_quiz
       window.dispatchEvent(new Event('focus'));
     }""")
     page.wait_for_function("typeof window.releaseAuthRead === 'function'")
-    page.get_by_role("button", name="로그아웃", exact=True).click()
+    browser_logout(page)
     expect(page.get_by_label("관리자 비밀번호")).to_be_visible()
     page.evaluate("""async () => {
       window.releaseAuthRead();

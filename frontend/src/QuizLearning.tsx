@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { FormEvent, MouseEvent, ReactNode } from 'react'
+import type { FormEvent } from 'react'
 import {
   QuizRequestError, parseItemResult, parseReceipt, parseSession, parseSessionResult,
   parseToday, parseHistory, parseLearningSummary, postQuiz, reasonText, statusText,
 } from './quiz-api'
 import type { Answer, ItemResult, LearningUnitSummary, QuizItem, QuizSession, Submission, createTodayEntry } from './quiz-api'
+import Help from './Help'
+import { Link } from './Navigation'
 import ReviewInbox from './ReviewInbox'
 import LlmSettings from './LlmSettings'
 import { useApiQuery } from './useApiQuery'
@@ -13,14 +15,6 @@ export type LearningVisit = { path: string; id: number; today: ReturnType<typeof
 type Props = {
   visit: LearningVisit; csrf: string; enabled: boolean; navigate: (path: string) => void
   onExpired: () => void
-}
-function Link({ path, navigate, children }: { path: string; navigate: Props['navigate']; children: ReactNode }) {
-  function open(event: MouseEvent<HTMLAnchorElement>) {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-    event.preventDefault()
-    navigate(path)
-  }
-  return <a href={path} onClick={open}>{children}</a>
 }
 function ErrorNotice({ error, refresh }: { error: Error | null; refresh: () => void }) {
   return error && <div className="error-notice" role="alert">
@@ -365,16 +359,16 @@ export default function QuizLearning(props: Props) {
   const [path, params] = visit.path.split('?', 2)
   const review = /^\/knowledge\/issues(?:\/([0-9a-f-]{36}))?$/i.exec(path)
   const match = /^\/quiz\/([0-9a-f-]{36})(\/result)?$/i.exec(path)
-  useEffect(() => { document.getElementById('learning-title')?.focus() }, [visit.id])
+  useEffect(() => {
+    const heading = document.getElementById('learning-title')
+    heading?.focus({ preventScroll: true })
+    window.scrollTo(0, 0)
+    document.title = (heading?.textContent ?? '내 학습 공간') + ' · Personal Learning App'
+    return () => { document.title = 'Personal Learning App' }
+  }, [visit.id])
   return <div className="learning-content">
-    <nav className="actions" aria-label="학습 메뉴">
-      <Link path="/today" navigate={props.navigate}>오늘의 학습</Link>
-      <Link path="/history" navigate={props.navigate}>학습 이력</Link>
-      <Link path="/learning" navigate={props.navigate}>학습 현황</Link>
-      <Link path="/knowledge/issues" navigate={props.navigate}>검토함</Link>
-      <Link path="/settings/llm" navigate={props.navigate}>LLM 설정</Link>
-    </nav>
-    {path === '/today' ? <TodayPage {...props} />
+    {path === '/help' ? <Help />
+      : path === '/today' ? <TodayPage {...props} />
       : path === '/history' ? <HistoryPage {...props} search={params === undefined ? '' : `?${params}`} />
       : path === '/learning' ? <LearningSummaryPage {...props} />
       : path === '/settings/llm' ? <LlmSettings {...props} />

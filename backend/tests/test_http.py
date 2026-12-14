@@ -18,7 +18,14 @@ def test_liveness_and_ui_work_without_database(client: TestClient):
 
 @pytest.mark.parametrize(
     "path",
-    ["/today", "/history", "/learning", f"/quiz/{UUID(int=1)}", f"/quiz/{UUID(int=1)}/result"],
+    [
+        "/help",
+        "/today",
+        "/history",
+        "/learning",
+        f"/quiz/{UUID(int=1)}",
+        f"/quiz/{UUID(int=1)}/result",
+    ],
 )
 def test_learning_routes_serve_only_the_spa_shell(client: TestClient, path: str):
     response = client.get(path)

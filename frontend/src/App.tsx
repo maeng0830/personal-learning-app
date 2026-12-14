@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import QuizLearning from './QuizLearning'
 import type { LearningVisit } from './QuizLearning'
-import { createTodayEntry } from './quiz-api'
+import Navigation, { Brand } from './Navigation'
+import Help from './Help'
+import { createTodayEntry, errorCode, forbiddenMessage } from './quiz-api'
 
 type Status = 'loading' | 'ready' | 'unavailable'
 type SessionInfo =
@@ -12,10 +14,10 @@ type SessionInfo =
 class AuthRequestError extends Error {
   status: number
 
-  constructor(response: Response) {
+  constructor(response: Response, code: string) {
     const messages: Record<number, string> = {
       401: '비밀번호를 확인하거나 다시 로그인해 주세요.',
-      403: '요청을 확인하지 못했습니다. 새로고침한 뒤 다시 시도해 주세요.',
+      403: forbiddenMessage(code),
       422: '비밀번호 길이와 입력 형식을 확인해 주세요.',
       429: '로그인 시도가 많습니다. 잠시 후 다시 시도해 주세요.',
     }
@@ -33,7 +35,10 @@ async function authRequest(path: string, options: RequestInit = {}): Promise<Res
     ...options, credentials: 'same-origin', cache: 'no-store',
     signal: options.signal ?? AbortSignal.timeout(10_000),
   })
-  if (!response.ok) throw new AuthRequestError(response)
+  if (!response.ok) {
+    const code = response.status === 403 ? errorCode(await response.json().catch(() => null)) : ''
+    throw new AuthRequestError(response, code)
+  }
   return response
 }
 
@@ -199,13 +204,22 @@ export default function App() {
     finally { setBusy(false) }
   }
 
-  return (
-    <main className={session?.authenticated ? 'learning-shell' : undefined}>
-      <p className="eyebrow">PERSONAL LEARNING APP</p>
+  const ready = status === 'ready' && session?.authenticated
+  const page = visit.path.split('?')[0]
+  return <>
+    {ready && <Navigation key={visit.id} path={visit.path} navigate={navigate} expiresAt={session.expires_at}
+      busy={busy} signOut={signOut} />}
+    {page === '/help' && !session?.authenticated ? <main className="public-guide learning-content">
+      <Brand />
+      <Help />
+      {message && <p className="error" role="alert">{message}</p>}
+      <p><a href="/login">로그인 화면으로 이동</a> · 로그인하면 오늘의 학습이 열리며 출제 비용이 발생할 수 있습니다.</p>
+    </main> : !ready && <main className="login">
+      <Brand />
       {!session?.authenticated && <><h1>배운 것을,<br />오래 기억하도록.</h1>
         <p className="intro">공부한 지식을 회상하고 차근차근 복습하는 나만의 학습 공간입니다.</p></>}
       <section aria-labelledby="auth-heading" aria-busy={busy || status === 'loading'}>
-        <h2 id="auth-heading">{session?.authenticated && status === 'ready' ? '내 학습 공간' : '관리자 로그인'}</h2>
+        <h2 id="auth-heading">{session?.authenticated ? '연결 확인' : '관리자 로그인'}</h2>
         {status === 'loading' && <p role="status">로그인 상태를 확인하고 있습니다.</p>}
         {status === 'unavailable' && <>
           <p role="status">서버에 연결할 수 없습니다. 잠시 후 다시 확인해 주세요.</p>
@@ -224,19 +238,17 @@ export default function App() {
               required disabled={busy} value={password} onChange={(event) => setPassword(event.target.value)}
               aria-describedby="password-help" />
             <p id="password-help" className="help">11~128자이며 공백과 한글을 그대로 사용합니다.</p>
+            {page === '/today' && <p className="cost-note">로그인하면 오늘의 학습이 열립니다. 새 문제를 준비할 때 AI 사용 비용이 발생할 수 있어요.</p>}
             <button type="submit" disabled={busy}>{busy ? '로그인 중…' : '로그인'}</button>
           </form>}
-        {status === 'ready' && session?.authenticated && <>
-          <p role="status">로그인되었습니다.</p>
-          <p className="help">로그인 유지: {new Date(session.expires_at).toLocaleString('ko-KR')}까지</p>
-          <button onClick={signOut} disabled={busy}>{busy ? '로그아웃 중…' : '로그아웃'}</button>
-        </>}
         {message && <p className="error" role="alert">{message}</p>}
       </section>
-      {session?.authenticated && <div hidden={status !== 'ready'}>
-        <QuizLearning key={`${visit.id}:${session.csrf_token}`} visit={visit} csrf={session.csrf_token} enabled={status === 'ready' && !busy}
-          navigate={navigate} onExpired={expired} />
-      </div>}
-    </main>
-  )
+      {!session?.authenticated && <p><a href="/help">사용 가이드</a></p>}
+    </main>}
+    {session?.authenticated && <main className="learning-shell" hidden={!ready}>
+      {message && <p className="error-notice" role="alert">{message}</p>}
+      <QuizLearning key={`${visit.id}:${session.csrf_token}`} visit={visit} csrf={session.csrf_token} enabled={status === 'ready' && !busy}
+        navigate={navigate} onExpired={expired} />
+    </main>}
+  </>
 }
