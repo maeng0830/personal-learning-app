@@ -241,3 +241,59 @@ def test_stale_scope_blocks_reexport_without_losing_late_results(pending, migrat
         receive(c, unrelated)
     assert receive(c, report(first)) == "COMPLETED"
     assert receive(c, report(second, status="FAILED_CONFLICT")) == "FAILED_CONFLICT"
+
+
+CANDIDATES = "/api/v1/knowledge/scopes/knowledge/candidates"
+RECEIVE = "/api/v1/knowledge/correction-results"
+
+
+def test_candidates_and_admin_result_reuse_cli_contract(pending):
+    client, requests = pending
+    result = report(requests[0], status="APPLYING")
+    name = write_result(client, result)
+    before = client.get(CORRECTIONS + result["request_id"]).json()
+    candidates = client.get(CANDIDATES).json()["candidates"]
+    assert candidates["imports"] == {"manifest_id": "knowledge-r42"}
+    assert candidates["review-imports"]["manifest_id"].startswith("knowledge-")
+    assert candidates["correction-results"] == {"manifest_id": name}
+    assert client.get(CORRECTIONS + result["request_id"]).json() == before
+    body = {"manifest_id": name}
+    assert (
+        client.post(RECEIVE, json=body, headers={"Origin": "https://invalid.test"}).status_code
+        == 403
+    )
+    assert client.post(RECEIVE, json=body, headers={"X-CSRF-Token": "wrong"}).status_code == 403
+    assert client.post(RECEIVE, json=body | {"path": "x"}).status_code == 422
+    assert client.get(CORRECTIONS + result["request_id"]).json() == before
+    assert client.post(RECEIVE, json=body).json() == {
+        "request_id": result["request_id"],
+        "status": "APPLYING",
+    }
+    assert receive(client, result) == "APPLYING"
+
+
+def test_candidate_read_only_and_recheck(import_client):
+    c = import_client
+    path, meta = publish(c, document())
+    (path.parent / "knowledge-r43.json").write_bytes(b"incomplete")
+    (path.parent / "knowledge-r44.meta.json").symlink_to(meta)
+    (path.parent / "results").symlink_to(path.parent)
+    data = c.get(CANDIDATES).json()["candidates"]
+    assert data == {
+        "imports": {"manifest_id": "knowledge-r42"},
+        "review-imports": None,
+        "correction-results": {"error": "EXPORT_INVALID"},
+    }
+    path.write_bytes(b"{}")
+    assert c.get(CANDIDATES).json()["candidates"]["imports"] == {"error": "HASH_MISMATCH"}
+    assert c.get("/api/v1/knowledge/scopes").json()["scopes"][0]["head"] is None
+    assert post(c).json()["error"]["code"] == "HASH_MISMATCH"
+
+
+def test_sync_requires_session(knowledge_client):
+    c = knowledge_client
+    assert c.get(CANDIDATES).status_code == 401
+    assert c.post(RECEIVE, json={"manifest_id": "knowledge-r42"}).status_code == 401
+    c.headers["Authorization"] = "Bearer test-only"
+    assert c.get(CANDIDATES).status_code == 403
+    assert c.post(RECEIVE, json={"manifest_id": "knowledge-r42"}).status_code == 403

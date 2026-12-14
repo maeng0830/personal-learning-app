@@ -244,19 +244,27 @@ def _accept(session, scope, result, digest):
     return row.request_status
 
 
-def receive_result(engine, root, manifest_id):
+def receive_result(engine, root, manifest_id, *, authorize=None, check_ready=None):
     key = manifest_id.split("-", 1)[0]
     with Session(engine) as session, session.begin():
+        if authorize:
+            authorize(session)
         scope = review_scope(session, key)
         mapping = ExportScope.model_validate(scope, from_attributes=True)
         version = scope.configuration_version
     result, digest = read_review_file(root, mapping, manifest_id, Result, "results")
     if result.applied and result.applied.full_id.split("-", 1)[0] != key:
         raise KnowledgeImportError("EXPORT_INVALID")
+    if check_ready:
+        check_ready()
     with Session(engine) as session, session.begin():
+        if authorize:
+            authorize(session)
         lock_knowledge_state(session)
         scope = review_scope(session, key)
         if scope.configuration_version != version:
             raise KnowledgeImportError("CONFIGURATION_CONFLICT")
         status = _accept(session, scope, result, digest)
+        if authorize:
+            authorize(session)
         return {"request_id": result.request_id, "status": status}

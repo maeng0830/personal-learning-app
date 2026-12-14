@@ -1,4 +1,4 @@
-"""현재 작업 트리의 전체·집중 검증을 실행하고 시간·결과를 기록합니다."""
+"""현재 작업 트리의 전체·집중·경량 검증을 실행하고 시간·결과를 기록합니다."""
 
 import argparse
 import contextlib
@@ -82,10 +82,10 @@ def private_directory(path):
 
 
 class TestRun:
-    def __init__(self, full, targets):
-        self.full = full
+    def __init__(self, mode, targets):
+        self.mode = mode
         self.targets = targets
-        kind = "runtime" if full else "focused"
+        kind = "runtime" if mode == "full" else mode
         self.project = f"pla-test-{kind}-{uuid4().hex}"
         self.command = [
             "docker",
@@ -106,7 +106,7 @@ class TestRun:
         self.started = time.monotonic()
         self.ready = False
         self.report = dict(
-            mode="full" if full else "focused",
+            mode=mode,
             project=self.project,
             targets=targets,
             host_python=sys.version.split()[0],
@@ -246,7 +246,7 @@ class TestRun:
             self.prepare()
         with self.step("build"):
             self.dc("build", "app")
-        if not self.full:
+        if self.mode == "focused":
             print("SELECTED: " + " ".join(self.targets), flush=True)
             with self.step("collect"):
                 self.dc(
@@ -288,10 +288,12 @@ class TestRun:
             ):
                 self.dc("run", "--rm", "--no-deps", "-T", "app", "python", "-m", "ruff", *arguments)
         self.pytest("unit", ["-m", "not integration"])
+        if self.mode == "quick":
+            return
         with self.step("database_start"):
             self.dc("up", "-d", "--wait", "--wait-timeout", "60", "db")
         self.pytest("integration", ["-m", "integration", *self.targets])
-        if self.full:
+        if self.mode == "full":
             with self.step("runtime"):
                 self.dc("run", "--rm", "--no-deps", "-T", "app", "alembic", "upgrade", "head")
                 self.dc("up", "-d", "--wait", "--wait-timeout", "60", "app")
@@ -352,24 +354,33 @@ class TestRun:
         if not result:
             print(
                 "PASS: all runtime checks completed."
-                if self.full
-                else "PASS: focused checks completed; full runtime checks were not executed.",
+                if self.mode == "full"
+                else f"PASS: {self.mode} checks completed; full runtime checks were not executed.",
                 flush=True,
             )
         return result
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--full", action="store_true", help="HTTP/DB 복구·백업/복원까지 전체 검증")
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.set_defaults(mode="focused")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--full", dest="mode", action="store_const", const="full", help="전체 검증")
+    modes.add_argument(
+        "--quick",
+        dest="mode",
+        action="store_const",
+        const="quick",
+        help="빌드·정적 검사·단위 테스트",
+    )
     parser.add_argument("targets", nargs="*", help="tests/integration/... 파일 또는 node ID")
     args = parser.parse_args(argv)
     try:
-        if args.full and args.targets:
-            raise ValueError("전체 검증에는 선택 대상을 지정하지 않습니다.")
-        if not args.full:
+        if args.mode == "focused":
             validate_targets(args.targets)
-        run = TestRun(args.full, args.targets)
+        elif args.targets:
+            raise ValueError("전체·경량 검증에는 선택 대상을 지정하지 않습니다.")
+        run = TestRun(args.mode, args.targets)
     except (ValueError, OSError) as error:
         parser.error(str(error))
     handlers = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGINT, signal.SIGTERM)}
@@ -378,7 +389,10 @@ def main(argv=None):
         run.execute()
     except (Exception, KeyboardInterrupt) as error:
         result = exit_code(error)
-        print(f"검증 실패 또는 중단: exit={result}. 단계별 결과를 확인해 주세요.", file=sys.stderr)
+        print(
+            f"검증 실패 또는 중단: exit={result}. 단계별 결과를 확인해 주세요.",
+            file=sys.stderr,
+        )
     finally:
         for sig in handlers:
             signal.signal(sig, signal.SIG_IGN)

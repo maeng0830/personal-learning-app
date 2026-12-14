@@ -1,5 +1,6 @@
 """관리자 검토함입니다. 외부 실행이나 지식 차단 해제를 수행하지 않습니다."""
 
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -19,16 +20,27 @@ from personal_learning_app.api.knowledge import (
     knowledge_auth_boundary,
 )
 from personal_learning_app.correction_study import StudyDecision, review_study
-from personal_learning_app.knowledge import ExportScope, Identifier
+from personal_learning_app.corrections import Result, receive_result
+from personal_learning_app.knowledge import ExportScope, ExportValidationError, Identifier
+from personal_learning_app.knowledge_files import latest_manifest_id, load_export
 from personal_learning_app.knowledge_imports import KnowledgeImportError
 from personal_learning_app.knowledge_models import (
+    KnowledgeScope,
     KnowledgeSourceSnapshot,
     ReviewDecision,
     ReviewIssue,
     ReviewProposal,
 )
 from personal_learning_app.learning_models import QuizItemClaim
-from personal_learning_app.review import Decision, decide, import_review, read_review, review_scope
+from personal_learning_app.review import (
+    Decision,
+    ReviewExport,
+    decide,
+    import_review,
+    read_review,
+    read_review_file,
+    review_scope,
+)
 
 router = APIRouter(prefix="/api/v1/knowledge", dependencies=[Depends(knowledge_auth_boundary)])
 
@@ -197,3 +209,68 @@ def correction(request_id: UUID, request: Request, database: ReadyDatabase) -> d
             "patch_hash": proposal.patch_hash,
             "patch": proposal.data["patch"],
         }
+
+
+@router.post("/correction-results", dependencies=[Depends(require_origin)])
+def receive_correction(request: Request, database: ReadyDatabase, body: JsonBody) -> dict:
+    manifest_id = _input(ImportRequest, body).manifest_id
+
+    def authorize(session):
+        require_api_admin(request, session, write=True)
+
+    return receive_result(
+        database.engine,
+        request.app.state.settings.knowledge_export_dir,
+        manifest_id,
+        authorize=authorize,
+        check_ready=lambda: ready_database(request),
+    )
+
+
+def _candidate(root, mapping, folder, model):
+    directory = (
+        mapping.model_copy(update={"relative_dir": mapping.relative_dir + "/" + folder})
+        if folder
+        else mapping
+    )
+    try:
+        name = latest_manifest_id(root, directory)
+    except ExportValidationError as error:
+        return {"error": error.code} if error.code != "MANIFEST_NOT_FOUND" else None
+    if not name:
+        return None
+    try:
+        if folder:
+            read_review_file(root, mapping, name, model, folder)
+        else:
+            load_export(root, scope=mapping, manifest_id=name, now=datetime.now(UTC))
+    except (ExportValidationError, KnowledgeImportError) as error:
+        return {"error": error.code}
+    return {"manifest_id": name}
+
+
+@router.get("/scopes/{scope_key}/candidates")
+def candidates(scope_key: str, request: Request, database: ReadyDatabase) -> dict:
+    with Session(database.engine) as session, session.begin():
+        require_api_admin(request, session)
+        scope = session.get(KnowledgeScope, scope_key)
+        if not scope:
+            raise KnowledgeImportError("SCOPE_NOT_FOUND")
+        if not scope.enabled:
+            raise KnowledgeImportError("SCOPE_DISABLED")
+        mapping = ExportScope.model_validate(scope, from_attributes=True)
+        version = scope.configuration_version
+
+    root = request.app.state.settings.knowledge_export_dir
+    result = {
+        "imports": _candidate(root, mapping, "", None),
+        "review-imports": _candidate(root, mapping, "reviews", ReviewExport),
+        "correction-results": _candidate(root, mapping, "results", Result),
+    }
+    ready_database(request)
+    with Session(database.engine) as session, session.begin():
+        require_api_admin(request, session)
+        current = session.get(KnowledgeScope, scope_key)
+        if not current or current.configuration_version != version:
+            raise KnowledgeImportError("CONFIGURATION_CONFLICT")
+    return {"configuration_version": version, "candidates": result}

@@ -174,3 +174,25 @@ def test_study_approval_does_not_restore_invalidated_score(review_quiz):
     assert sorted(e["event_type"] for e in after["learning_events"]) == ["EXCLUDED", "GRADED"]
     assert all(item["invalidated_at"] for item in after["quiz_items"])
     assert len(p.generations) == 1 and len(p.llm.calls) == 1
+
+
+def test_sync_select_review_and_manual_id(inbox):
+    page = inbox.page
+    page.set_viewport_size({"width": 360, "height": 780})
+    page.goto("/knowledge/sync")
+    browser_login(page)
+    expect(page.get_by_role("heading", name="knowledge · 반영 완료")).to_be_visible()
+    page.get_by_role("button", name="최근 반영 내역 보기").click()
+    expect(page.get_by_text("반영 당시의 지식 변경", exact=False)).to_be_visible()
+    page.get_by_role("button", name="최신 발행본 찾기").click()
+    page.get_by_role("button", name="knowledge-review-2").click()
+    expect(page.get_by_label("발행본 ID")).to_have_value("knowledge-review-2")
+    page.get_by_label("발행본 ID").fill("../private")
+    page.get_by_role("button", name="수정 제안 가져오기").click()
+    expect(page.get_by_role("alert")).to_contain_text("경로와 확장자")
+    page.get_by_label("발행본 ID").fill("knowledge-review-1")
+    page.get_by_role("button", name="수정 제안 가져오기").click()
+    expect(page.get_by_text("수정 제안이 등록되어 있습니다.", exact=False)).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.get_by_role("link", name="검토함", exact=True).click()
+    expect(page.get_by_role("link", name="가상 규칙의 상태 표현 정정")).to_be_visible()

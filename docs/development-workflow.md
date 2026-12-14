@@ -52,7 +52,7 @@
 
 ## 3. 로컬 검증과 커밋
 
-일반적인 실행 코드 변경은 **구현 → 집중 검증 → 로컬 리뷰와 수정 → 관련 범위 재검증 → 커밋·푸시·PR → 전체 CI** 순서로 진행합니다. 로컬과 CI가 같은 전체 명령을 실행하므로, 일반 변경은 로컬에서 전체 실행을 기다리지 않고 PR을 엽니다. 모든 PR은 [병합 전 검증 기준](#6-ci와-병합)을 충족해야 합니다.
+일반적인 실행 코드 변경은 **구현 → 집중 검증 → 로컬 리뷰와 수정 → 관련 범위 재검증 → 커밋·푸시·PR → 기준 브랜치별 CI** 순서로 진행합니다. 로컬과 CI가 같은 전체 명령을 실행하므로, 일반 변경은 로컬에서 전체 실행을 기다리지 않고 PR을 엽니다. 모든 PR은 [병합 전 검증 기준](#6-ci와-병합)을 충족해야 합니다.
 
 다음 중 하나라도 해당하면 커밋·푸시 전에 `bash scripts/check-runtime.sh`로 **로컬 전체 검증도 완료**합니다. 집중 검증에서 빠지는 복구 동작이나 검증 도구 자체의 문제를 일찍 확인하기 위해서입니다.
 
@@ -74,7 +74,7 @@
 
 - 집중 검증이 실패하거나 중단되면 원인을 점검하고 필요한 수정 후 해당 범위를 다시 집중 검증합니다.
 - 로컬 전체 검증을 시작했다가 실패하거나 중단되면 수정한 범위를 집중 검증한 뒤 전체 명령을 다시 실행합니다. 코드 변경 없이 중단된 경우에는 격리 자원 정리를 확인한 뒤 전체 명령을 재실행합니다. 앞서 통과한 단계만으로 전체 성공을 대신할 수 없습니다.
-- 로컬 검증 결과와 관계없이 PR과 병합 후 `main`의 전체 CI는 유지합니다.
+- 로컬 검증 결과와 관계없이 `main` 대상 PR과 병합 후 `main`의 전체 CI는 유지합니다.
 
 실행 입력에 영향이 없는 설명·검증 기록만 바뀌면 상대 링크·구조·설계 일치·공백을 확인합니다. 스테이징한 변경의 공백은 다음 명령으로 확인할 수 있습니다.
 
@@ -130,11 +130,15 @@ Codex의 GitHub 리뷰는 PR diff와 적용되는 저장소 지침을 읽고 Git
 
 ## 6. CI와 병합
 
-실행 기반의 [CI workflow](../.github/workflows/ci.yml)는 로컬과 동일한 `bash scripts/check-runtime.sh`를 실행합니다. Python 검사·테스트, 프론트엔드 타입·린트·빌드, 격리 PostgreSQL과 HTTP/DB 복구를 검증합니다. 기능이 추가되면 필요한 검증을 확장하며 성공 표시만 만드는 빈 workflow를 추가하지 않습니다.
+[CI workflow](../.github/workflows/ci.yml)는 [PR 생성·커밋 갱신·다시 열기](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)와 [기준 브랜치 변경](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/changing-the-base-branch-of-a-pull-request) 때 기준 브랜치에 맞는 검증을 실행합니다. 제목·본문만 바뀌면 `metadata` 작업을 건너뛰고 진행 중인 검증을 유지합니다.
 
-[PR 이벤트](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)는 기준 브랜치에 관계없이 생성·커밋 갱신·다시 열기·[기준 브랜치 변경](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/changing-the-base-branch-of-a-pull-request) 때 전체 검증을 실행합니다. 제목·본문만 수정하면 `metadata` 작업을 건너뛰며 진행 중인 `runtime` 검증을 취소하지 않습니다. push 검증은 `main`에만 적용하고 수동 실행도 유지합니다.
+| 실행 시점 | 작업 | 범위 |
+|---|---|---|
+| 선행 작업 브랜치 대상 PR | `quick` | 빌드·프론트엔드 테스트·타입 검사·린트, Python 정적·형식 검사와 전체 단위 테스트 |
+| `main` 대상 PR과 `main`으로 기준 변경 | `runtime` | 경량 범위와 전체 통합 테스트, HTTP·DB 재연결, 백업·복원 검증 |
+| `main` push 또는 수동 실행 | `runtime` | 같은 전체 검증 |
 
-초기 CI 범위는 실제 구성에 맞춰 Python 검사·테스트, TypeScript 검사·프론트엔드 빌드, PostgreSQL migration·관련 통합 테스트를 포함하도록 구체화합니다. 테스트/CI는 실제 LLM API 키나 개인 Vault 없이 실행하고, 유료 LLM 호출 대신 테스트 대역을 사용합니다. 실제 모델 품질 평가는 CI와 별도로 기록합니다.
+선행 PR이 열려 있는 동안에는 빠르게 피드백을 받고, 기준이 `main`으로 바뀌면 최신 병합 결과를 전체 검증합니다. `quick` 성공으로 병합할 수 없습니다. 작업 제한 시간은 30분입니다. 실제 LLM 키와 개인 Vault 대신 테스트 대역과 가상 자료를 사용합니다.
 
 병합 전에는 다음을 확인합니다.
 

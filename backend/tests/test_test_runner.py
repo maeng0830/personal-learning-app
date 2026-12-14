@@ -75,6 +75,9 @@ def test_only_explicit_integration_targets_are_accepted(runner, target):
     [
         [],
         ["-k"],
+        ["--quick", "--full"],
+        ["--quick", "tests/integration/test_example.py"],
+        ["--full", "tests/integration/test_example.py"],
         ["tests/test_unit.py"],
         ["tests/integration"],
         ["tests/integration/test_missing.py"],
@@ -108,7 +111,7 @@ def test_result_directory_rejects_unsafe_existing_parent(runner, unsafe):
     else:
         directory.symlink_to(runner.ROOT, target_is_directory=True)
     with pytest.raises(ValueError):
-        runner.TestRun(False, ["tests/integration/test_example.py"])
+        runner.TestRun("focused", ["tests/integration/test_example.py"])
 
 
 @pytest.mark.parametrize(
@@ -131,7 +134,7 @@ def test_result_directory_rejects_unsafe_existing_parent(runner, unsafe):
 def test_unsafe_compose_configuration_never_reaches_build_or_cleanup(
     runner, monkeypatch, unsafe, capsys
 ):
-    run = runner.TestRun(True, [])
+    run = runner.TestRun("full", [])
     value = config(run)
     app, db = value["services"]["app"], value["services"]["db"]
     if unsafe == "environment":
@@ -171,8 +174,9 @@ def test_unsafe_compose_configuration_never_reaches_build_or_cleanup(
     assert "private-secret" not in output.out + output.err
 
 
-def workflow(runner, monkeypatch, *, full, failure=None, cleanup_failure=False):
-    run = runner.TestRun(full, [] if full else ["tests/integration/test_example.py::test_example"])
+def workflow(runner, monkeypatch, *, mode="focused", failure=None, cleanup_failure=False):
+    targets = ["tests/integration/test_example.py::test_example"] if mode == "focused" else []
+    run = runner.TestRun(mode, targets)
     calls = []
 
     def call(arguments, **kwargs):
@@ -210,15 +214,20 @@ def workflow(runner, monkeypatch, *, full, failure=None, cleanup_failure=False):
 
     monkeypatch.setattr(run, "call", call)
     monkeypatch.setattr(run, "check_http", lambda *args: None)
-    monkeypatch.setattr(runner, "TestRun", lambda *args: run)
-    result = runner.main(["--full"] if full else run.targets)
+
+    def create_run(actual_mode, actual_targets):
+        assert (actual_mode, actual_targets) == (mode, targets)
+        return run
+
+    monkeypatch.setattr(runner, "TestRun", create_run)
+    result = runner.main(targets or ["--" + mode])
     return run, calls, result
 
 
 def test_focused_run_uses_current_build_all_units_and_only_selected_integration(
     runner, monkeypatch
 ):
-    run, calls, result = workflow(runner, monkeypatch, full=False)
+    run, calls, result = workflow(runner, monkeypatch)
     assert result == 0
     assert any(c[-2:] == ["build", "app"] for c in calls)
     tests = [c for c in calls if "--durations=10" in c]
@@ -233,8 +242,26 @@ def test_focused_run_uses_current_build_all_units_and_only_selected_integration(
     assert stat.S_IMODE((run.directory / "summary.json").stat().st_mode) == 0o600
 
 
+@pytest.mark.parametrize("failure", [None, "unit"])
+def test_quick_builds_and_runs_static_and_unit_without_database(runner, monkeypatch, failure):
+    run, calls, result = workflow(runner, monkeypatch, mode="quick", failure=failure)
+    assert result == (1 if failure else 0)
+    assert run.report["mode"] == "quick"
+    assert [step["name"] for step in run.report["steps"]] == [
+        "prepare",
+        "build",
+        "static",
+        "unit",
+        "cleanup",
+    ]
+    assert any("ruff" in c for c in calls)
+    assert [c[-2:] for c in calls if "pytest" in c] == [["-m", "not integration"]]
+    assert not any("up" in c for c in calls)
+    assert calls[-1][-3:] == ["down", "--volumes", "--remove-orphans"]
+
+
 def test_full_run_keeps_runtime_reconnect_and_actual_backup_checks(runner, monkeypatch):
-    run, calls, result = workflow(runner, monkeypatch, full=True)
+    run, calls, result = workflow(runner, monkeypatch, mode="full")
     assert result == 0 and run.project.startswith("pla-test-runtime-")
     assert any(c[-3:] == ["alembic", "upgrade", "head"] for c in calls)
     assert any(c[-4:] == ["stop", "--timeout", "5", "db"] for c in calls)
@@ -251,7 +278,7 @@ def test_full_run_keeps_runtime_reconnect_and_actual_backup_checks(runner, monke
 def test_failed_step_preserves_exit_code_stops_following_steps_and_cleans_own_project(
     runner, monkeypatch, failure, expected
 ):
-    run, calls, result = workflow(runner, monkeypatch, full=False, failure=failure)
+    run, calls, result = workflow(runner, monkeypatch, failure=failure)
     assert result == expected
     assert not any("up" in c for c in calls)
     assert calls[-1][-3:] == ["down", "--volumes", "--remove-orphans"]
@@ -266,9 +293,7 @@ def test_failed_step_preserves_exit_code_stops_following_steps_and_cleans_own_pr
 def test_cleanup_failure_cannot_hide_original_failure_or_report_success(
     runner, monkeypatch, failure, expected, capsys
 ):
-    run, calls, result = workflow(
-        runner, monkeypatch, full=False, failure=failure, cleanup_failure=True
-    )
+    run, calls, result = workflow(runner, monkeypatch, failure=failure, cleanup_failure=True)
     assert result == expected
     assert "PASS: focused checks completed" not in capsys.readouterr().out
     assert run.report["steps"][-1]["exit_code"] == 7
@@ -276,7 +301,7 @@ def test_cleanup_failure_cannot_hide_original_failure_or_report_success(
 
 @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
 def test_interrupt_records_signal_status_and_cleans_own_project(runner, monkeypatch, signum):
-    run = runner.TestRun(False, ["tests/integration/test_example.py"])
+    run = runner.TestRun("focused", ["tests/integration/test_example.py"])
     run.ready = True
     calls = []
 
@@ -292,7 +317,7 @@ def test_interrupt_records_signal_status_and_cleans_own_project(runner, monkeypa
 
 
 def test_child_command_uses_no_shell_and_preserves_nonzero_status(runner):
-    run = runner.TestRun(True, [])
+    run = runner.TestRun("full", [])
     assert run.call([sys.executable, "-c", "print('literal')"], capture=True).strip() == "literal"
     with pytest.raises(subprocess.CalledProcessError) as error:
         run.call([sys.executable, "-c", "raise SystemExit(19)"])
@@ -301,7 +326,7 @@ def test_child_command_uses_no_shell_and_preserves_nonzero_status(runner):
 
 @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
 def test_interrupt_reaches_real_child_before_owned_project_cleanup(runner, monkeypatch, signum):
-    run = runner.TestRun(False, ["tests/integration/test_example.py"])
+    run = runner.TestRun("focused", ["tests/integration/test_example.py"])
     run.ready = True
     program = """
 import signal
