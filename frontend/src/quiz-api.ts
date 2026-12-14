@@ -72,7 +72,7 @@ const reasons: Record<string, string> = {
   DATE_CHANGED: '날짜가 바뀌었습니다. 오늘 화면을 다시 열어 주세요.',
   SESSION_CLOSED: '이 학습은 종료되어 새 답변을 받지 않습니다.',
   GENERATION_DEADLINE: '오늘 문제를 준비할 시간이 부족합니다.',
-  GENERATION_EXHAUSTED: '문제 준비를 마쳤습니다. 추가 문제는 만들지 않습니다.',
+  GENERATION_EXHAUSTED: '출제 시도를 모두 마쳤습니다. 오늘은 추가 출제하지 않습니다.',
   ATTEMPTS_EXHAUSTED: '채점 시도를 모두 사용해 점수를 확정하지 못했습니다.',
   INVALID_OUTPUT: '채점 응답의 형식이나 점수 규칙이 맞지 않아 미채점으로 마쳤습니다.',
   PERMANENT_ERROR: '채점을 완료하지 못했습니다. 답변은 보존되어 있습니다.',

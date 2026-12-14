@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   QuizRequestError, parseItemResult, parseReceipt, parseSession, parseSessionResult,
@@ -62,35 +62,74 @@ function TodayPage({ visit, csrf, enabled, navigate, onExpired }: Props) {
   }, [visit, csrf, enabled, onExpired, refresh])
   function refreshToday() { setEntryError(null); query.refresh() }
   const today = query.data
+  const session = today?.session
+  const published = session?.published_at
+  const failed = session?.progress === 'FAILED' && !published
+  const remaining = session ? session.valid_count - session.answered_count : 0
+  const canStart = today && !query.error && !entryError && today.generation_action !== 'NONE'
+  const reason = today?.reason
+  const settings = ['KEY_UNAVAILABLE', 'NOT_CONFIGURED', 'PRICE_UNAVAILABLE', 'BUDGET_UNAVAILABLE',
+    'COST_RECONCILIATION_REQUIRED'].includes(reason ?? '')
+  const title = failed ? '오늘은 문제를 만들지 못했어요'
+    : published && session ? !session.valid_count ? '풀 수 있는 문제가 없어요'
+      : !remaining ? session.pending_grading_count ? '답변을 모두 저장했어요' : '오늘의 학습을 마쳤어요'
+      : session.answered_count ? remaining + '문제가 남았어요' : '오늘은 ' + remaining + '문제를 풀어볼까요?'
+    : settings ? '출제 설정을 확인해 주세요'
+    : reason ? '지금은 문제를 준비할 수 없어요'
+    : canStart && entryComplete ? '문제 준비를 시작할 수 있어요' : '오늘의 문제를 만들고 있어요'
   return <>
-    <h1 tabIndex={-1} id="learning-title">오늘의 학습</h1>
-    <p className="intro">오늘 배운 것을 떠올리고, 내 말로 답해 보세요.</p>
+    <div className="page-title"><h1 tabIndex={-1} id="learning-title">오늘의 학습</h1>
+      {today && <time>{today.session_date}</time>}</div>
     <ErrorNotice error={query.error ?? entryError} refresh={refreshToday} />
     {!today && !query.error && <p role="status">오늘의 학습 상태를 확인하고 있습니다.</p>}
-    {today && <section aria-labelledby="today-heading" aria-busy={!entryComplete}>
-      <h2 id="today-heading">{today.session_date} · 오늘의 문제</h2>
+    {today && <>
       {entryDate && entryDate !== today.session_date && <p role="status">날짜가 바뀌었습니다. 오늘 화면을 다시 열어 새 학습을 시작해 주세요.</p>}
-      {today.learning_state.recovery_required && <p role="status">{reasonText('RECOVERY_REQUIRED')}</p>}
-      {today.learning_state.pending && today.reason !== 'LEARNING_STATE_PENDING' &&
-        <p role="status">학습 상태 계산 중입니다. 이전 답변은 보존되어 있습니다.</p>}
-      {today.session ? <>
-        <SessionSummary session={today.session} />
-        {today.session.published_at ? <div className="actions">
-          <Link path={`/quiz/${today.session.id}`} navigate={navigate}>문제 풀기</Link>
-          <Link path={`/quiz/${today.session.id}/result`} navigate={navigate}>결과 보기</Link>
-        </div> : <p role="status">{today.session.progress === 'PLANNED'
-          ? '문제를 준비하고 있습니다. 이 화면은 상태만 확인하며 추가 생성을 요청하지 않습니다.'
-          : today.session.progress === 'FAILED' ? '공개할 문항을 확보하지 못했습니다. 오늘은 추가 생성하지 않습니다.'
-          : statusText(today.session.progress)}</p>}
-      </> : <p>아직 오늘의 문제가 없습니다.</p>}
-      {today.reason && reasonText(today.reason) &&
-        !(today.learning_state.recovery_required && today.reason === 'RECOVERY_REQUIRED') &&
-        <p role="status">{reasonText(today.reason)}</p>}
-      {today.generation_action !== 'NONE' && <p className="help">준비 상태가 바뀌었으면 오늘 화면을 다시 열어 주세요.</p>}
-      {!entryComplete && <p role="status">이번 진입의 준비 요청을 확인하고 있습니다.</p>}
-      <button type="button" className="secondary" disabled={!entryComplete} onClick={() => navigate('/today')}>오늘 다시 열기</button>
-    </section>}
+      <section className={'today-banner' + (failed || settings ? ' notice' : '')} aria-labelledby="today-heading" aria-busy={!entryComplete}>
+        <div>
+          <strong>{failed ? '오늘 출제 종료' : published ? '오늘의 복습' : reason ? '준비 상태 확인' : '오늘의 문제'}</strong>
+          <h2 id="today-heading" aria-live="polite">{title}</h2>
+          {failed ? <p>오늘은 추가로 출제하지 않습니다. 내일 0시(한국 시간)부터 다시 시작할 수 있어요.</p>
+            : published && session ? <p>{session.valid_count}문제 중 {session.answered_count}문제 제출
+              {session.pending_grading_count > 0 && ' · ' + session.pending_grading_count + '문제 채점 중'}
+              {session.ungraded_count > 0 && ' · ' + session.ungraded_count + '문제 미채점'}</p>
+            : !reason && !canStart && <p>준비가 끝나면 여기에 표시됩니다.</p>}
+          {today.learning_state.recovery_required && <p role="status">{reasonText('RECOVERY_REQUIRED')}</p>}
+          {today.learning_state.pending && reason !== 'LEARNING_STATE_PENDING' &&
+            <p role="status">학습 상태 계산 중입니다. 이전 답변은 보존되어 있습니다.</p>}
+          {reason && !failed && reasonText(reason) && reason !== 'RECOVERY_REQUIRED' &&
+            <p role="status">{reasonText(reason)}</p>}
+          {published && session ? <div className="actions">
+            {remaining > 0 && <Link path={`/quiz/${session.id}`} navigate={navigate}>{session.answered_count ? '이어서 풀기' : '문제 풀기'}</Link>}
+            <Link path={`/quiz/${session.id}/result`} navigate={navigate}>결과 보기</Link>
+          </div> : canStart && entryComplete ? <>
+            <p>시작하면 AI 사용 비용이 발생할 수 있어요.</p>
+            <button type="button" onClick={() => navigate('/today')}>{today.generation_action === 'RESUME' ? '준비 계속하기' : '문제 준비 시작'}</button>
+          </> : <div className="actions">
+            {settings || failed ? <Link path="/settings/llm" navigate={navigate}>LLM 설정 확인</Link>
+              : reason && <Link path="/help" navigate={navigate}>사용 가이드 보기</Link>}
+            <Link path="/history" navigate={navigate}>이전 학습 보기</Link>
+          </div>}
+        </div>
+      </section>
+      {session?.generation_status === 'PARTIAL' && <p>준비된 문제만 공개했습니다. 오늘 추가 출제는 하지 않습니다.</p>}
+      {published && session && !query.error && !today.learning_state.recovery_required &&
+        <TodayQuestions key={session.id} session={session} enabled={enabled} onExpired={onExpired} navigate={navigate} />}
+    </>}
   </>
+}
+
+function TodayQuestions({ session, enabled, onExpired, navigate }: Pick<Props, 'enabled' | 'onExpired' | 'navigate'> & { session: QuizSession }) {
+  const query = useApiQuery(`/api/v1/quiz/sessions/${session.id}`, parseSession, enabled, onExpired)
+  if (query.error) return <ErrorNotice error={query.error} refresh={query.refresh} />
+  const items = query.data?.items
+  if (!items?.length || query.data?.valid_count !== session.valid_count) return null
+  return <section className="today-list"><h2>오늘의 문제</h2>
+    {items.map(item => <Link key={item.id} path={`/quiz/${session.id}?item=${item.id}`} navigate={navigate}>
+      <span>{item.slot_no}</span>
+      <span>{item.question ?? '지금은 사용할 수 없는 문제입니다.'}</span>
+      <small>{item.availability === 'INVALIDATED' ? '제외' : item.answered ? '제출 완료' : item.format === 'MCQ' ? '객관식' : '주관식'}</small>
+    </Link>)}
+  </section>
 }
 
 function ResultDetails({ result, availability }: { result: ItemResult; availability: string }) {
@@ -98,6 +137,10 @@ function ResultDetails({ result, availability }: { result: ItemResult; availabil
   const invalid = availability === 'INVALIDATED' || result.availability === 'INVALIDATED'
   return <div className="answer-result" aria-label="저장된 답변과 결과">
     <p className="status-label">답변 저장됨 · {statusText(invalid ? 'INVALIDATED' : result.grading_status)}</p>
+    {!invalid && result.score !== null && result.max_score !== null &&
+      <strong className={result.score === result.max_score ? 'correct' : 'incorrect'}>
+        {result.score === result.max_score ? '정답' : result.score > 0 ? '부분 정답' : '오답'}
+      </strong>}
     <dl><dt>내 답변</dt><dd className="preserve-lines">{answer}</dd><dt>제출한 확신도</dt><dd>{result.confidence} / 4</dd></dl>
     {invalid ? <p>학습 근거가 바뀌어 제외한 문제입니다. 원래 답변은 보존하며 점수·정답·해설은 표시하지 않습니다.</p> : <>
       {(availability !== 'AVAILABLE' || result.availability !== 'AVAILABLE') &&
@@ -187,7 +230,7 @@ function QuestionCard({ item, csrf, enabled, canAnswer, readOnly, onExpired, ref
   }
   return <article className="question-card" aria-labelledby={`question-${item.id}`}>
     <p className="eyebrow">{item.slot_no}번 · {item.format === 'MCQ' ? '객관식' : '주관식'}</p>
-    <h2 id={`question-${item.id}`} className="preserve-lines">{available ? item.question : '현재 사용할 수 없는 문제'}</h2>
+    <h2 tabIndex={-1} id={`question-${item.id}`} className="preserve-lines">{available ? item.question : '현재 사용할 수 없는 문제'}</h2>
     {!available && <p role="status">{availability === 'INVALIDATED'
       ? '학습 근거가 바뀌어 이 문제는 제외했습니다.' : '근거를 확인하는 동안 새 답변을 잠시 받지 않습니다.'}</p>}
     {confirmed ? <>
@@ -209,8 +252,8 @@ function QuestionCard({ item, csrf, enabled, canAnswer, readOnly, onExpired, ref
             <p className="help" id={`length-${item.id}`}>{length} / 4,000자 · 앞뒤 공백은 제외합니다.</p>
           </>}
         </fieldset>
-        <fieldset disabled={locked}><legend>답변 확신도</legend>
-          <p className="help">내 답이 맞다고 생각하는 정도입니다. 채점 점수와 별개로 복습 우선순위에 활용합니다.</p>
+        <fieldset disabled={locked}><legend>내 답이 맞다고 얼마나 확신하나요?</legend>
+          <p className="help">점수에는 영향을 주지 않고, 복습 순서를 정할 때 참고해요.</p>
           <div className="confidence-options">{['많이 불확실', '조금 불확실', '대체로 확신', '매우 확신'].map((label, index) =>
             <label className="choice" key={label}><input type="radio" name={`confidence-${item.id}`}
               value={index + 1} checked={confidence === index + 1} onChange={() => setConfidence(index + 1)} required />
@@ -218,9 +261,10 @@ function QuestionCard({ item, csrf, enabled, canAnswer, readOnly, onExpired, ref
         </fieldset>
         {message && <p className="error" role="alert">{message}</p>}
         {phase === 'uncertain' && <div className="uncertain-note" role="status">
-          <p>저장 여부를 확인하고 있습니다. 입력을 고정했으며 다시 보내도 같은 답변으로 처리합니다.</p>
+          <p>제출한 내용을 그대로 보관하고 있어요. 먼저 저장 상태를 확인하세요. 다시 보낼 때도 같은 답변으로 처리합니다.</p>
           <button type="button" className="secondary" onClick={result.refresh}>저장 상태 확인</button>
         </div>}
+        {phase === 'editing' && <p className="help">{valid ? '제출한 답변은 수정할 수 없습니다.' : '답변과 확신도를 모두 입력해 주세요.'}</p>}
         <button type="submit" disabled={!enabled || !canAnswer || !available || phase === 'saving' || (!frozen && !valid)}>
           {phase === 'saving' ? '저장 중…' : frozen ? '같은 답변 다시 보내기' : '답변 제출'}
         </button>
@@ -229,8 +273,42 @@ function QuestionCard({ item, csrf, enabled, canAnswer, readOnly, onExpired, ref
   </article>
 }
 
+function Questions({ items, results, invalidated, onInvalidated, canAnswer, refresh, csrf, enabled, onExpired, navigate, visit, sessionId }:
+  Props & { items: QuizItem[]; results: boolean; invalidated: Set<string>; onInvalidated: (id: string) => void
+    canAnswer: boolean; refresh: () => void; sessionId: string }) {
+  const remaining = items.filter(item => !item.answered && item.availability === 'AVAILABLE' && !invalidated.has(item.id))
+  const [selected, setSelected] = useState(() => {
+    const requested = new URLSearchParams(visit.path.split('?')[1]).get('item')
+    return (items.find(item => item.id === requested) ?? remaining[0] ?? items[0]).id
+  })
+  const previous = useRef(selected)
+  useLayoutEffect(() => {
+    if (selected === previous.current) return
+    previous.current = selected
+    document.getElementById('question-' + selected)?.focus({ preventScroll: true })
+    window.scrollTo(0, 0)
+  }, [selected])
+  const index = items.findIndex(item => item.id === selected)
+  const next = remaining.find(item => items.indexOf(item) > index) ?? remaining.find(item => item.id !== selected)
+  return <>
+    {!results && <nav className="steps" aria-label="문제 이동">{items.map(item =>
+      <button key={item.id} aria-current={item.id === selected ? 'step' : undefined}
+        onClick={() => setSelected(item.id)}>{item.slot_no}번
+        {item.availability === 'INVALIDATED' || invalidated.has(item.id) ? ' 제외' : item.answered ? ' 완료' : ''}
+      </button>)}</nav>}
+    <div className="question-list">{items.map(item => <div key={item.id} hidden={!results && item.id !== selected}>
+      <QuestionCard item={item} csrf={csrf} enabled={enabled} canAnswer={canAnswer} readOnly={results}
+        onExpired={onExpired} refresh={refresh} invalidated={invalidated.has(item.id)} onInvalidated={onInvalidated} />
+      {!results && item.answered && <div className="question-next">
+        {next && canAnswer ? <button onClick={() => setSelected(next.id)}>다음 문제 →</button>
+          : <Link path={`/quiz/${sessionId}/result`} navigate={navigate}>전체 결과 보기 →</Link>}
+      </div>}
+    </div>)}</div>
+  </>
+}
+
 function SessionPage(props: Props & { sessionId: string; results: boolean }) {
-  const { enabled, sessionId, results, onExpired, navigate, csrf } = props
+  const { enabled, sessionId, results, onExpired, navigate } = props
   const session = useApiQuery(`/api/v1/quiz/sessions/${sessionId}`, parseSession, enabled, onExpired)
   const summary = useApiQuery(`/api/v1/quiz/sessions/${sessionId}/result`, parseSessionResult, enabled && results, onExpired)
   const [invalidated, setInvalidated] = useState<Set<string>>(() => new Set())
@@ -254,23 +332,26 @@ function SessionPage(props: Props & { sessionId: string; results: boolean }) {
     <ErrorNotice error={session.error} refresh={session.refresh} />
     {!data && !session.error && <p role="status">학습 내용을 확인하고 있습니다.</p>}
     {data && <>
-      <section aria-label="학습 진행"><p className="help">{data.session_date}</p><SessionSummary session={data} />
-        {!data.published_at && <p role="status">문제가 아직 공개되지 않았습니다. 오늘 화면에서 준비 상태를 확인해 주세요.</p>}
-      </section>
+      <div className="session-progress">{data.session_date} · {data.valid_count}문제 중 {data.answered_count}문제 제출
+        {data.progress === 'ABANDONED' && <p>날짜가 바뀌어 제출을 마쳤습니다. 이미 저장된 답변의 채점은 계속됩니다.</p>}
+        {!data.published_at && <p role="status">{data.progress === 'FAILED'
+          ? '출제가 종료되어 공개된 문제가 없습니다.' : '문제가 아직 공개되지 않았습니다.'}</p>}
+      </div>
       {results && <section aria-labelledby="total-heading"><h2 id="total-heading">결과 요약</h2>
         <ErrorNotice error={summary.error} refresh={summary.refresh} />
         {summary.data && consistent ? <>
           <p className="score-total">{summary.data.total_max_score === null ? '합산할 채점 점수가 없습니다.'
             : `${summary.data.total_score} / ${summary.data.total_max_score}점`}</p>
+          <p>{summary.data.graded_count}문제 채점 완료 · {summary.data.pending_grading_count}문제 채점 대기</p>
           <p className="help">미채점·제외 문항은 점수와 분모에 포함하지 않습니다.</p>
           <p>{summary.data.unanswered_count}개 미제출 · {summary.data.ungraded_count}개 최종 미채점</p>
           {summary.data.learning_pending && <p role="status">학습 상태를 반영하고 있습니다.</p>}
           {summary.data.recovery_required && <p role="status">{reasonText('RECOVERY_REQUIRED')}</p>}
         </> : !summary.error && <p role="status">최신 결과를 확인하고 있습니다.</p>}
       </section>}
-      <div className="question-list">{data.items?.map(item => <QuestionCard key={item.id} item={item} csrf={csrf}
-        enabled={enabled} canAnswer={canAnswer} readOnly={results} onExpired={onExpired} refresh={session.refresh}
-        invalidated={invalidated.has(item.id)} onInvalidated={onInvalidated} />)}</div>
+      {data.items && data.items.length > 0 && <Questions {...props} items={data.items} invalidated={invalidated}
+        onInvalidated={onInvalidated} canAnswer={canAnswer} refresh={session.refresh} />}
+      {results && <div className="actions"><Link path="/learning" navigate={navigate}>다음 복습 확인 →</Link></div>}
     </>}
   </>
 }
