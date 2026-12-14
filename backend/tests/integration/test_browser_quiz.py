@@ -224,6 +224,9 @@ def test_browser_generation_answers_results_and_reconnect(quiz_browser):
     assert "정답 예시" not in page.content() and "correct_choice_id" not in page.content()
     assert page.get_by_text("해설과 학습 근거").count() == 0
     for index in range(4):
+        if index:
+            page.get_by_role("button", name="다음 문제").click()
+        expect(page.locator("article:visible")).to_have_count(1)
         card = page.locator("article").nth(index)
         fill_answer(card)
         card.get_by_role("button", name="답변 제출", exact=True).click()
@@ -273,7 +276,7 @@ def test_focus_poll_and_date_change_never_start_generation(quiz_browser):
         page.get_by_text("날짜가 바뀌었습니다. 오늘 화면을 다시 열어 새 학습을 시작해 주세요.")
     ).to_be_visible()
     assert len(p.generations) == 1
-    page.get_by_role("button", name="오늘 다시 열기", exact=True).click()
+    page.get_by_role("button", name="문제 준비 시작", exact=True).click()
     expect(page.get_by_role("link", name="문제 풀기", exact=True)).to_be_visible(timeout=15000)
     assert len(p.generations) == 2
 
@@ -310,6 +313,8 @@ def test_uncertain_submission_freezes_input_and_preserves_one_effect(published_q
     if not committed:
         assert attempts[0] == attempts[1]
     page.reload()
+    expect(page.locator(".steps button").nth(1)).to_have_attribute("aria-current", "step")
+    page.locator(".steps button").first.click()
     expect(
         page.locator("article").first.locator(".answer-result").get_by_text("내 답변", exact=True)
     ).to_be_visible()
@@ -378,7 +383,7 @@ def test_permanent_invalidation_hides_question_and_result(published_quiz):
     )
     apply(p.engine, value)
     page.evaluate("window.dispatchEvent(new Event('focus'))")
-    expect(page.get_by_role("heading", name="현재 사용할 수 없는 문제", exact=True)).to_have_count(
+    expect(page.locator("article h2").filter(has_text="현재 사용할 수 없는 문제")).to_have_count(
         4, timeout=10000
     )
     expect(card.get_by_text("정답 보기: A", exact=True)).not_to_be_visible(timeout=10000)
@@ -432,6 +437,7 @@ def test_item_invalidation_precedes_list_and_summary(published_quiz):
 def test_late_answer_unauthorized_cannot_expire_new_login(published_quiz, renewal):
     p = published_quiz
     page = open_quiz(p)
+    page.locator(".steps button").last.click()
     page.locator("article").last.get_by_role("textbox").fill("이전 인증의 초안입니다.")
     page.evaluate("""() => {
       const original = window.fetch;
@@ -446,6 +452,7 @@ def test_late_answer_unauthorized_cannot_expire_new_login(published_quiz, renewa
         return original(...args);
       };
     }""")
+    page.locator(".steps button").first.click()
     card = page.locator("article").first
     fill_answer(card)
     card.get_by_role("button", name="답변 제출", exact=True).click()
@@ -465,6 +472,7 @@ def test_late_answer_unauthorized_cannot_expire_new_login(published_quiz, renewa
     expect(
         page.locator("article").first.get_by_role("button", name="답변 제출", exact=True)
     ).to_be_visible()
+    page.locator(".steps button").last.click()
     draft = page.locator("article").last.get_by_role("textbox")
     expect(draft).to_have_value("")
     draft.fill("새 인증에서 작성한 초안입니다.")
@@ -481,12 +489,16 @@ def test_late_answer_unauthorized_cannot_expire_new_login(published_quiz, renewa
 def test_temporary_scope_block_stops_new_submissions(published_quiz):
     p = published_quiz
     page = open_quiz(p)
+    page.locator(".steps button").last.click()
     card = page.locator("article").last
     card.get_by_role("textbox").fill("아직 저장하지 않은 답변입니다.")
+    page.locator(".steps button").first.click()
+    expect(card).not_to_be_visible()
+    page.locator(".steps button").last.click()
     with Session(p.engine) as session, session.begin():
         update_scope(session, "knowledge", expected_configuration_version=1, enabled=False)
     page.evaluate("window.dispatchEvent(new Event('focus'))")
-    expect(page.get_by_role("heading", name="현재 사용할 수 없는 문제", exact=True)).to_have_count(
+    expect(page.locator("article h2").filter(has_text="현재 사용할 수 없는 문제")).to_have_count(
         4, timeout=10000
     )
     expect(card.get_by_role("textbox")).to_have_value("아직 저장하지 않은 답변입니다.")
@@ -499,6 +511,7 @@ def test_final_ungraded_is_visible_and_excluded_from_denominator(published_quiz,
     p = published_quiz
     p.grading = grading
     page = open_quiz(p)
+    page.locator(".steps button").last.click()
     card = page.locator("article").last
     fill_answer(card)
     card.get_by_role("button", name="답변 제출", exact=True).click()
@@ -511,6 +524,7 @@ def test_final_ungraded_is_visible_and_excluded_from_denominator(published_quiz,
 def test_outage_preserves_draft_and_recovery_does_not_generate(published_quiz, monkeypatch):
     p = published_quiz
     page = open_quiz(p)
+    page.locator(".steps button").last.click()
     card = page.locator("article").last
     card.get_by_role("textbox").fill("연결이 끊겨도 유지할 답변입니다.")
     ready = p.app.state.database.readiness_code
@@ -530,6 +544,7 @@ def test_mobile_keyboard_and_auth_expiry_remove_private_learning_view(published_
     p.page.set_viewport_size({"width": 390, "height": 844})
     page = open_quiz(p)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator(".steps button").last.click()
     card = page.locator("article").last
     card.get_by_role("textbox").focus()
     page.keyboard.type("keyboard answer")
@@ -590,9 +605,7 @@ def test_restore_state_is_displayed_without_automatic_resume(quiz_browser):
         page.get_by_text("복원한 데이터의 확인이 필요합니다. 현재 조회만 할 수 있습니다.")
     ).to_be_visible(timeout=10000)
     page.get_by_role("link", name="문제 풀기", exact=True).click()
-    expect(page.get_by_role("heading", name="현재 사용할 수 없는 문제", exact=True)).to_have_count(
-        4
-    )
+    expect(page.locator("article h2").filter(has_text="현재 사용할 수 없는 문제")).to_have_count(4)
     assert len(p.generations) == 1 and not p.submissions
 
 
@@ -633,12 +646,14 @@ def test_generation_exhaustion_does_not_offer_questions_or_repeat_post(quiz_brow
     page = p.page
     page.goto("/today")
     browser_login(page)
-    expect(page.get_by_text("문제를 준비하지 못해 종료", exact=True)).to_be_visible(timeout=15000)
+    expect(page.get_by_text("오늘은 문제를 만들지 못했어요")).to_be_visible(timeout=15000)
     expect(page.get_by_role("link", name="문제 풀기", exact=True)).not_to_be_visible()
     assert len(p.generations) == 1
     calls = p.llm.calls
     assert len(calls) == 3
-    page.get_by_role("button", name="오늘 다시 열기", exact=True).click()
+    expect(page.get_by_role("button", name="문제 준비 시작")).to_have_count(0)
+    expect(page.get_by_text("문제 준비를 마쳤습니다.", exact=False)).to_have_count(0)
+    page.reload()
     expect(page.locator('section[aria-labelledby="today-heading"]')).to_have_attribute(
         "aria-busy", "false"
     )

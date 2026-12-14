@@ -37,6 +37,7 @@ def wait_state(p, condition):
 
 def answer_cards(p, order=(0, 1, 2, 3), *, wrong_first=False):
     for index in order:
+        p.page.locator(".steps button").nth(index).click()
         card = p.page.locator("article").nth(index)
         fill_answer(card, choice="B" if wrong_first and index == 0 else "A", confidence=4)
         card.get_by_role("button", name="답변 제출", exact=True).click()
