@@ -423,7 +423,9 @@ bash scripts/check-tests.sh 'tests/integration/test_learning_replay_storage.py::
 bash scripts/check-runtime.sh
 ```
 
-전체·집중 명령은 [공통 실행기](../scripts/check-tests.py)를 사용합니다. GitHub Actions에서는 기존처럼 전체 명령을 실행합니다. `.env.test`가 없으면 새 비밀값으로 생성하고, 전체는 `pla-test-runtime-...`, 집중은 `pla-test-focused-...`이라는 실행별 Compose 프로젝트를 만듭니다. 테스트 DB 이름은 `pla_test_`로 제한하고 앱의 DB 연결 대상·프로젝트 전용 볼륨·loopback 포트·테스트용 export 경로/읽기 전용 mount·관리용 비밀번호 미전달을 확인한 후 시작합니다.
+선행 작업 브랜치를 대상으로 한 PR에서는 `bash scripts/check-tests.sh --quick`으로 빌드·정적 검사·단위 테스트를 실행한 뒤 DB를 시작하지 않고 정리합니다. 로컬 집중 검증과 `main` 대상 PR의 전체 검증은 유지합니다. `--quick`에 통합 테스트 대상이나 `--full`을 함께 지정할 수 없습니다.
+
+세 명령은 [공통 실행기](../scripts/check-tests.py)를 사용합니다. `.env.test`가 없으면 새 비밀값으로 생성하고, 전체는 `pla-test-runtime-...`, 집중은 `pla-test-focused-...`, 경량은 `pla-test-quick-...`이라는 실행별 Compose 프로젝트를 만듭니다. 테스트 DB 이름은 `pla_test_`로 제한하고 앱의 DB 연결 대상·프로젝트 전용 볼륨·loopback 포트·테스트용 export 경로/읽기 전용 mount·관리용 비밀번호 미전달을 확인한 후 시작합니다.
 
 전체 검증에서 테스트 DB 최초 기동은 최대 60초, 중단 후 재기동은 최대 120초 기다립니다. 통합 테스트 직후 PostgreSQL이 5초 안에 종료되지 않으면 재시작 중 데이터 디렉터리 동기화가 길어질 수 있습니다. 테스트 전용 Compose의 DB 상태 확인은 2초 간격으로 최대 60회 실패를 허용합니다. 정상 상태가 확인되면 즉시 다음 단계로 진행합니다. 운영 Compose의 상태 확인 주기와 재시도 횟수는 유지합니다.
 
@@ -435,7 +437,7 @@ DB 구조·`alembic_version` 또는 dialect 자체를 바꾸거나 실패 유도
 
 일반 경로에서 예상하지 않은 테이블/열·제약·인덱스·함수·트리거·시퀀스 구조나 migration revision 변경, 미반환 연결·활성 트랜잭션, 데이터 초기화 오류가 발견되면 pytest를 종료 코드 1로 중단합니다. 초기화 실패 뒤 다음 테스트를 진행하지 않으며 연결을 강제 종료해서 통과시키지 않습니다. 구조 변경이 의도된 테스트라면 `fresh_database` 분류와 정리를 확인합니다. 정확한 검사 범위와 fixture는 [DB 준비 재사용 계약](testing-improvement-plan.md#52-구현한-준비-방식)을 따릅니다.
 
-각 실행은 `.local/test-results/<프로젝트명>/`에 `summary.json`, `unit.xml`, `integration.xml`을 남깁니다. 디렉터리는 현재 사용자 소유의 `0700`, 요약과 완료된 JUnit 파일은 `0600`입니다. 요약에는 기준 revision·미커밋 변경 여부·전체/집중 구분·선택 대상·호스트 Python 버전·단계별 단조 시계 소요 시간/종료 코드와 JUnit의 선택된 case 수·통과/실패/오류/skip 수를 기록합니다. pytest의 전체 수집에서 제외한 case 수는 터미널 요약을 참고하며 JUnit의 `tests`를 전체 수집 수로 읽지 않습니다. 이미지 캐시의 실제 적중/설치 로그는 Docker build 출력에서 확인합니다. 상세 결과는 Git 추적 대상이 아니며 환경 설정 전체를 기록하지 않습니다.
+각 실행은 `.local/test-results/<프로젝트명>/`에 `summary.json`과 실행한 테스트의 `unit.xml`, `integration.xml`을 남깁니다. 경량 실행에는 `integration.xml`이 없습니다. 디렉터리는 현재 사용자 소유의 `0700`, 요약과 완료된 JUnit 파일은 `0600`입니다. 요약에는 기준 revision·미커밋 변경 여부·전체/집중/경량 구분·선택 대상·호스트 Python 버전·단계별 단조 시계 소요 시간/종료 코드와 JUnit의 선택된 case 수·통과/실패/오류/skip 수를 기록합니다. pytest의 전체 수집에서 제외한 case 수는 터미널 요약을 참고하며 JUnit의 `tests`를 전체 수집 수로 읽지 않습니다. 이미지 캐시의 실제 적중/설치 로그는 Docker build 출력에서 확인합니다. 상세 결과는 Git 추적 대상이 아니며 환경 설정 전체를 기록하지 않습니다.
 
 pytest 출력에는 느린 준비/본문/정리 단계 10개가 표시됩니다. 실패한 단계의 시간과 종료 코드를 보존하고 이후 검증은 실행하지 않습니다. SIGINT/SIGTERM 중단 시 자식 명령에 SIGINT를 전달해 종료/정리를 기다린 뒤 소유 프로젝트를 정리하며, 각각 130/143으로 종료합니다. 정리만 실패해도 성공으로 보고하지 않습니다. 강제 종료(SIGKILL), Docker/호스트 자체 장애에서는 자동 정리를 보장하지 못하므로 출력된 프로젝트 ID와 Docker 상태를 확인합니다.
 
