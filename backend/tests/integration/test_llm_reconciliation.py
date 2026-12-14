@@ -25,6 +25,7 @@ from test_llm_budget import ledger as ledger
 from personal_learning_app import llm_budget, llm_reconciliation, recovery
 from personal_learning_app.learning_models import (
     GradingJob,
+    LearningControl,
     LlmAttemptCheck,
     LlmMonthCheck,
     LlmReconciliation,
@@ -118,6 +119,15 @@ def test_restore_requires_all_attempts_and_months_then_releases_only_cost_hold(
     with Session(engine) as session:
         for month, total in evidence.months.items():
             assert committed_cost(session, month) == total
+        report = llm_budget.usage_view(session, session.get(LearningControl, 1), DECEMBER, 1)
+        assert Decimal(report["budget"]["settled_usd"]) == Decimal("0.47")
+        assert Decimal(report["adjustment_usd"]) == Decimal("0.40")
+        assert not any(a["review_required"] for a in report["attempts"])
+        assert {a["source"] for a in report["attempts"]} == {"CHECKED"}
+        assert {Decimal(a["amount_usd"]) for a in report["attempts"]} == {
+            Decimal(0),
+            Decimal("0.07"),
+        }
     with pytest.raises(QuizStorageError, match="COST_PLAN_CHANGED"):
         confirm_costs(engine, plan, evidence)
     assert database_state(engine) == after

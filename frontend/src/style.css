@@ -240,3 +240,13 @@ body:has(.nav-drawer[open]) { overflow: hidden; }
 .review-steps [aria-current] { background: var(--pine); color: white; font-weight: 700; }
 .sync-options { display: grid; gap: 12px; margin: 16px 0; }
 .sync-options button { max-width: 100%; margin: 0; overflow-wrap: anywhere; }
+
+.usage-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.usage-line h2 { margin: 0 auto 0 0; }
+.usage-group, .usage-entry { padding: 16px; border-radius: 12px; overflow-wrap: anywhere; }
+.usage-group { background: #f0f6f3; margin: 16px 0; }
+.usage-entry { border-bottom: 1px solid #dde5df; font-variant-numeric: tabular-nums; }
+.usage-entry summary, .usage-group summary { cursor: pointer; }
+.usage-entry strong { display: inline-block; color: #12634e; margin-inline-start: 1em; }
+.usage-entry small { display: block; color: #52635d; margin-top: 6px; }
+.usage-entry[open] { background: #f8faf8; }
