@@ -250,3 +250,16 @@ body:has(.nav-drawer[open]) { overflow: hidden; }
 .usage-entry strong { display: inline-block; color: #12634e; margin-inline-start: 1em; }
 .usage-entry small { display: block; color: #52635d; margin-top: 6px; }
 .usage-entry[open] { background: #f8faf8; }
+
+.page-help { display: block; width: fit-content; margin: 0 0 10px auto; font-size: .91rem; }
+.guide-topics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px; }
+.guide-topics button {
+  display: flex; align-items: center; gap: 12px; padding: 12px; margin: 0;
+  text-align: left; color: var(--pine); background: #fff; border: 1px solid var(--line);
+}
+.guide-topics button:hover { background: #eef6ef; }
+.guide-topics span { padding: 4px 10px; border-radius: 50%; background: #e2f1e7; }
+.guide h2 { scroll-margin-top: 96px; }
+.guide blockquote { margin: 12px 0; border-left: 3px solid #69a97c; padding: 12px 16px; background: #f2f7f3; }
+.guide details { border-top: 1px solid var(--line); padding: 14px 0; }
+.guide summary { cursor: pointer; font-weight: 650; line-height: 1.6; }
