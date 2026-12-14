@@ -13,6 +13,7 @@
 | [README](../README.md) | 소개·문서 탐색·단계 요약 |
 | [아키텍처](architecture.md) | 프로젝트 경계와 인증·학습·연동·비용의 공통 정책 |
 | 이 문서 | 단계별 작업과 완료 여부, 상세 설계가 필요한 시점 |
+| [UI/UX 개선 계획](ui-ux-improvement-plan.md) | 7-2C에서 발견한 사용성 문제, 시안 검토, 관리 기능·모델 목록·도움말 개선 순서 |
 | [개발 작업 흐름](development-workflow.md) | Issue·브랜치·스킬 기반 PR 작성·Codex 리뷰·CI·병합 절차 |
 | [실행·인증 상세 설계](design/runtime-and-auth.md)와 향후 `docs/design/` | 기능별 정확한 필드·제약·상태 전이·오류·동시성 계약 |
 
