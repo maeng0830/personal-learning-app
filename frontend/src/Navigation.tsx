@@ -18,6 +18,7 @@ const icons = {
   home: 'M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',
   history: 'M3 11a9 9 0 1 1 2 7M3 5v6h5m4-4v5l4 2',
   progress: 'M4 20V12m8 8V4m8 16V9',
+  sync: 'M4 11a8 8 0 0 1 14-4l2 2M20 4v5h-5M20 13a8 8 0 0 1-14 4l-2-2M4 20v-5h5',
   inbox: 'M3 13l3-9h12l3 9v7H3ZM3 13h5l2 3h4l2-3h5',
   settings: 'M10 2h4l1 3 2 1 3-.3 2 3.4-2 2.2v2l2 2.2-2 3.4-3-.4-2 1-1 2.5h-4l-1-2.5-2-1-3 .4-2-3.4 2-2.2v-2L2 9l2-3.4 3 .3 2-1Z M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
   help: 'M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0ZM9 9a3 3 0 1 1 5 2.3c-1 .8-2 1-2 2.7m0 3v.1',
@@ -71,6 +72,7 @@ export default function Navigation({ path, navigate, expiresAt, busy, signOut }:
       {item('/history', 'history', '학습 이력')}
       {item('/learning', 'progress', '학습 현황')}
       <p>지식 관리</p>
+      {item('/knowledge/sync', 'sync', '자료 동기화')}
       {item('/knowledge/issues', 'inbox', '검토함')}
       <div className="nav-tools">
         {item('/help', 'help', '사용 가이드')}

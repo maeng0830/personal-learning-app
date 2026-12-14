@@ -62,7 +62,7 @@ function Inbox({ enabled, csrf, onExpired, navigate }: Props) {
     <p className="intro">수정안을 검토하고 승인한 요청이 어디까지 진행됐는지 확인합니다.</p>
     <section>
       <h2>검토 파일 가져오기</h2>
-      <p className="help">먼저 최신 지식을 동기화해 주세요. 등록된 검토 폴더에서 파일을 읽습니다.</p>
+      <p className="help">먼저 <a href="/knowledge/sync">자료 동기화</a>에서 최신 지식을 가져오세요. 등록된 검토 폴더에서 파일을 읽습니다.</p>
       <form onSubmit={submit}>
         <label htmlFor="manifest">검토 파일 ID</label>
         <div className="review-import">
