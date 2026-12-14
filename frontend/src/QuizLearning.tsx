@@ -441,11 +441,17 @@ function LearningSummaryPage({ enabled, onExpired }: Props) {
   </>
 }
 
+const guideTopics: Record<string, string> = {
+  '/today': 'today', '/history': 'results', '/learning': 'results', '/knowledge/sync': 'sync',
+  '/settings/llm': 'models', '/settings/usage': 'usage',
+}
+
 export default function QuizLearning(props: Props) {
   const { visit } = props
   const [path, params] = visit.path.split('?', 2)
   const review = /^\/knowledge\/issues(?:\/([0-9a-f-]{36}))?$/i.exec(path)
   const match = /^\/quiz\/([0-9a-f-]{36})(\/result)?$/i.exec(path)
+  const topic = review ? 'review' : match ? (match[2] ? 'results' : 'today') : guideTopics[path]
   useEffect(() => {
     const heading = document.getElementById('learning-title')
     heading?.focus({ preventScroll: true })
@@ -454,6 +460,8 @@ export default function QuizLearning(props: Props) {
     return () => { document.title = 'Personal Learning App' }
   }, [visit.id])
   return <div className="learning-content">
+    {topic && <a className="page-help" href={'/help?topic=' + topic} target="_blank" rel="noopener"
+      aria-label="이 화면 도움말 (새 탭)">이 화면 도움말 ↗</a>}
     {path === '/help' ? <Help />
       : path === '/today' ? <TodayPage {...props} />
       : path === '/history' ? <HistoryPage {...props} search={params === undefined ? '' : `?${params}`} />

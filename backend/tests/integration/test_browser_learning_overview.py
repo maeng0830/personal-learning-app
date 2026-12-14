@@ -222,3 +222,47 @@ def test_summary_converges_after_deferred_replay(quiz_browser, monkeypatch):
         == 1
     )
     assert len(p.generations) == len(p.submissions) == 1
+
+
+def test_context_help_matches_screens_without_posting(quiz_browser):
+    p, page = quiz_browser, quiz_browser.page
+    page.goto("/help")
+    page.get_by_role("link", name="자료 동기화 열기").click()
+    browser_login(page)
+    posts = []
+    p.context.on("request", lambda req: posts.append(req.url) if req.method != "GET" else None)
+    for screen, topic in [
+        ("/knowledge/sync", "sync"),
+        ("/knowledge/issues", "review"),
+        ("/settings/llm", "models"),
+        ("/settings/usage", "usage"),
+        ("/history", "results"),
+        ("/learning", "results"),
+    ]:
+        page.goto(screen)
+        link = page.get_by_role("link", name="이 화면 도움말 (새 탭)")
+        expect(link).to_have_attribute("href", f"/help?topic={topic}")
+        with page.expect_popup() as popup:
+            link.click()
+        guide = popup.value
+        expect(guide.locator("main.learning-shell #guide-" + topic)).to_be_focused()
+        expect(guide.locator("#guide-" + topic)).to_be_in_viewport()
+        guide.close()
+    assert not posts and not p.generations and not p.submissions and not p.llm.calls
+
+
+def test_guide_preserves_quiz_input(quiz_browser):
+    p = quiz_browser
+    page = open_quiz(p)
+    card = page.locator("article").first
+    fill_answer(card)
+    with page.expect_popup() as popup:
+        page.get_by_role("link", name="이 화면 도움말 (새 탭)").click()
+    guide = popup.value
+    expect(guide.locator("main.learning-shell #guide-today")).to_be_focused()
+    guide.get_by_role("button", name="문제 해결하기").click()
+    expect(guide.locator("#guide-trouble")).to_be_focused()
+    guide.close()
+    expect(card.get_by_role("radio", name="3 · 대체로 확신")).to_be_checked()
+    expect(card.get_by_role("button", name="답변 제출")).to_be_enabled()
+    assert len(p.generations) == 1 and not p.submissions

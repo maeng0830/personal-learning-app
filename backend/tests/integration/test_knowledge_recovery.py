@@ -118,6 +118,7 @@ def seed_restore_data(
     include_generation_requests=False,
     include_grading_attempts=False,
     include_costs=False,
+    now=None,
 ):
     """가짜 지식·여러 동기화 상태·폐기 전후 토큰을 실제 백업 검증에서도 재사용합니다."""
     if include_costs:
@@ -195,7 +196,8 @@ def seed_restore_data(
                 ),
             ]
         )
-        now = session.scalar(select(func.clock_timestamp()))
+        if now is None:
+            now = session.scalar(select(func.clock_timestamp()))
         plan = generation_plan(
             now, import_id=session.get(KnowledgeScope, "knowledge").current_import_id
         )

@@ -11,7 +11,13 @@ from test_knowledge_recovery import database_state, seed_restore_data
 from test_knowledge_storage import apply, document_for
 from test_learning_event_storage import wait_for_control
 
-from personal_learning_app import recovery_jobs
+from personal_learning_app import (
+    quiz_generation_finalization,
+    quiz_generation_requests,
+    quiz_item_storage,
+    quiz_today,
+    recovery_jobs,
+)
 from personal_learning_app.knowledge_models import KnowledgeScope
 from personal_learning_app.learning_llm import LearningLlmError
 from personal_learning_app.learning_llm_testing import ScriptedLearningLlmClient
@@ -31,6 +37,7 @@ from personal_learning_app.learning_replay_storage import (
     _request_learning_replay,
     claim_learning_replay,
 )
+from personal_learning_app.quiz import session_window
 from personal_learning_app.quiz_grading_execution import GradingExecutionClaim, _finish
 from personal_learning_app.quiz_storage import QuizStorageError
 from personal_learning_app.quiz_today import generate_today, today_view
@@ -41,9 +48,22 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.fixture
-def restored(migrated_engine, settings):
+def restored(migrated_engine, settings, monkeypatch):
+    # 10분 뒤 재시도와 호출 시간이 당일 안에 들어오도록 서울 정오에 복구합니다.
+    with migrated_engine.connect() as connection:
+        _, deadline = session_window(connection.scalar(select(text("clock_timestamp()"))))
+    noon = deadline - timedelta(hours=12)
+    for module in (
+        quiz_generation_finalization,
+        quiz_generation_requests,
+        quiz_item_storage,
+        quiz_today,
+        recovery_jobs,
+    ):
+        monkeypatch.setattr(module, "_now", lambda _: noon)
     seed_restore_data(
         migrated_engine,
+        now=noon,
         include_outcomes=True,
         include_events=True,
         include_generation_requests=True,
@@ -80,7 +100,7 @@ def publish_replay(p):
         session.execute(
             update(LearningReplayJob)
             .where(LearningReplayJob.id == job.id)
-            .values(next_run_at=recovery_jobs._now(session))
+            .values(next_run_at=text("clock_timestamp()"))
         )
         claim = claim_learning_replay(session, job.id)
     calculation = calculate_learning_replay(p.engine, claim)
@@ -128,6 +148,21 @@ def test_plan_is_read_only_and_resume_preserves_inputs_attempts_and_backoff(rest
     resume(p)
     assert database_state(p.engine) == after
     assert p.client.calls == ()
+
+
+def test_generation_retry_crossing_seoul_midnight_is_held(restored):
+    with restored.engine.begin() as connection:
+        deadline = connection.scalar(
+            select(DailySession.deadline_at).where(DailySession.id == UUID(int=5001))
+        )
+        connection.execute(
+            update(QuizGenerationJob)
+            .where(QuizGenerationJob.id == UUID(int=5002))
+            .values(next_run_at=deadline - timedelta(seconds=1))
+        )
+    generation = decision(restored, "GENERATION")
+    assert generation.action == "WAIT" and generation.reason == "GENERATION_DEADLINE"
+    assert decision(restored, "GRADING").action == "RESUME"
 
 
 def test_today_requires_projection_then_explicit_post_after_approval(restored):
