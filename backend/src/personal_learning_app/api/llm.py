@@ -1,10 +1,13 @@
-"""관리자 전용 목적별 LLM 설정입니다. 조회·변경 중에는 외부 요청을 하지 않습니다."""
+"""관리자 전용 목적별 LLM 설정입니다. 명시적 모델 목록 갱신만 외부 조회를 수행합니다."""
 
+import asyncio
+from datetime import UTC, datetime
+from hashlib import sha256
 from typing import Annotated, get_args
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -17,9 +20,9 @@ from personal_learning_app.api.auth import (
     require_session_auth,
 )
 from personal_learning_app.auth import AuthError
-from personal_learning_app.learning_models import LearningControl, LlmPolicy
+from personal_learning_app.learning_models import LearningControl, LlmModelCatalog, LlmPolicy
 from personal_learning_app.llm_budget import budget_view
-from personal_learning_app.openai_client import execution_approved, openai_api_key
+from personal_learning_app.openai_client import execution_approved, list_models, openai_api_key
 from personal_learning_app.openai_request import Model, OpenAIPolicy, Purpose
 
 router = APIRouter(prefix="/api/v1/llm", dependencies=[Depends(require_session_auth)])
@@ -53,6 +56,87 @@ def get_budget(request: Request, database: ReadyDatabase) -> dict:
         return result | {"execution_approved": execution_approved()}
 
 
+def _digest(key: str) -> str:
+    return sha256(b"OPENAI:" + key.encode()).hexdigest()
+
+
+def _catalog(session, key):
+    record = session.get(LlmModelCatalog, _digest(key)) if key else None
+    discovered = record.models if record else {}
+    synced = record.synced_at if record else None
+    supported = get_args(Model.__value__)
+    today = datetime.now(UTC).date().isoformat()
+    models = []
+    for name in [*supported, *sorted(discovered.keys() - set(supported))]:
+        shutdown = discovered.get(name)
+        if shutdown and shutdown <= today:
+            status = "RETIRED"
+        elif name not in supported:
+            status = "UNVERIFIED"
+        elif name not in openai_request.PRICES:
+            status = "UNPRICED"
+        elif synced and name not in discovered:
+            status = "CHECK_ACCESS"
+        else:
+            status = "SELECTABLE"
+        models.append({"id": name, "status": status, "shutdown_date": shutdown})
+    return {
+        "models": models,
+        "synced_at": synced,
+        "last_error": record.last_error if record else None,
+        "sync_enabled": bool(key and execution_approved()),
+    }
+
+
+def _choices(session, key):
+    return [m["id"] for m in _catalog(session, key)["models"] if m["status"] == "SELECTABLE"]
+
+
+@router.get("/models")
+def models(request: Request, database: ReadyDatabase) -> dict:
+    with Session(database.engine) as session, session.begin():
+        require_api_admin(request, session)
+        if request.query_params:
+            raise AuthError(422, "INVALID_INPUT", "조회 조건을 확인해 주세요.")
+        return _catalog(session, openai_api_key())
+
+
+# 갱신끼리는 배타적으로, 목적별 저장끼리는 동시에 실행합니다.
+CATALOG_LOCK = 22143598
+
+
+@router.post("/models/sync", dependencies=[Depends(require_origin)])
+def sync_models(
+    request: Request, database: ReadyDatabase, body: Annotated[dict, Depends(read_json)]
+) -> dict:
+    with Session(database.engine) as session, session.begin():
+        require_api_admin(request, session, write=True)
+        if request.query_params or body:
+            raise AuthError(422, "INVALID_INPUT", "갱신할 때 빈 객체만 보내세요.")
+        key = openai_api_key()
+        if not key or not execution_approved():
+            raise AuthError(409, "NOT_CONFIGURED", "서버 키와 전송 허용 설정을 확인하세요.")
+    with Session(database.engine) as session, session.begin():
+        if not session.scalar(select(func.pg_try_advisory_xact_lock(CATALOG_LOCK))):
+            raise AuthError(409, "SYNC_BUSY", "이미 모델 목록을 갱신 중입니다.")
+        # 외부 응답을 기다리는 동안 관리자·로그인 세션 행을 잠그지 않습니다.
+        discovered, error = asyncio.run(list_models(key))
+        require_api_admin(request, session, write=True)
+        if key != openai_api_key() or not execution_approved():
+            raise AuthError(409, "CONFIGURATION_CONFLICT", "서버 설정이 바뀌었습니다.")
+        digest = _digest(key)
+        record = session.get(LlmModelCatalog, digest)
+        if record is None:
+            record = LlmModelCatalog(key_digest=digest, models={})
+            session.add(record)
+        record.last_error = error
+        if discovered is not None:
+            record.models = discovered
+            record.synced_at = datetime.now(UTC)
+        session.flush()
+        return _catalog(session, key)
+
+
 @router.get("/policies")
 def list_policies(request: Request, database: ReadyDatabase) -> dict:
     with Session(database.engine) as session, session.begin():
@@ -64,10 +148,12 @@ def list_policies(request: Request, database: ReadyDatabase) -> dict:
             for row in session.execute(select(LlmPolicy.__table__)).mappings()
         }
         require_api_admin(request, session)
-    key_available = openai_api_key() is not None
+        key = openai_api_key()
+        choices = _choices(session, key)
+    key_available = key is not None
     return {
         "key_available": key_available,
-        "models": [model for model in get_args(Model.__value__) if model in openai_request.PRICES],
+        "models": choices,
         "policies": {
             purpose: _policy_view(rows.get(purpose), key_available)
             for purpose in get_args(Purpose.__value__)
@@ -108,8 +194,14 @@ def save_policy(
             ) from None
         if policy.model not in openai_request.PRICES:
             raise AuthError(409, "PRICE_UNAVAILABLE", "모델의 등록 단가를 확인할 수 없습니다.")
-        if openai_api_key() is None:
+        key = openai_api_key()
+        if key is None:
             raise AuthError(409, "KEY_UNAVAILABLE", "서버의 OpenAI 키 설정을 확인해 주세요.")
+
+        if not session.scalar(select(func.pg_try_advisory_xact_lock_shared(CATALOG_LOCK))):
+            raise AuthError(409, "SYNC_BUSY", "모델 목록 갱신 후 다시 저장하세요.")
+        if policy.model not in _choices(session, key):
+            raise AuthError(409, "MODEL_UNAVAILABLE", "현재 선택할 수 없는 모델입니다.")
 
         # 최초 등록과 변경 모두 하나의 SQL 문으로 버전 비교와 쓰기를 처리합니다.
         if expected == 0:

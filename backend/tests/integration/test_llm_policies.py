@@ -204,3 +204,83 @@ def test_only_one_concurrent_registration_or_change_wins(signed_in, migrated_eng
             with Session(migrated_engine) as session:
                 row = session.scalars(select(LlmPolicy)).one()
                 assert (row.version, row.model) == (expected + 1, winner.json()["model"])
+
+
+MODELS = "/api/v1/llm/models"
+SYNC = MODELS + "/sync"
+
+
+def test_catalog_authentication_and_gate(signed_in, monkeypatch):
+    monkeypatch.delenv("OPENAI_EXECUTION_APPROVAL", raising=False)
+    assert not signed_in.get(MODELS).json()["sync_enabled"]
+    assert_error(signed_in.post(SYNC, json={}), 409, "NOT_CONFIGURED")
+    monkeypatch.setenv("OPENAI_EXECUTION_APPROVAL", "count-cost-risk-data-and-paid-approved")
+    assert_error(signed_in.post(SYNC, json={}, headers={"Origin": "bad"}), 403, "ORIGIN_REJECTED")
+    assert_error(
+        signed_in.post(SYNC, json={}, headers={"X-CSRF-Token": "bad"}), 403, "CSRF_REJECTED"
+    )
+    assert_error(signed_in.post(SYNC, json={"key": "no"}), 422, "INVALID_INPUT")
+    signed_in.cookies.clear()
+    assert signed_in.get(MODELS).status_code == 401
+    assert signed_in.post(SYNC, json={}).status_code == 401
+
+
+def test_catalog_failure_retirement_and_key_change(signed_in, migrated_engine, monkeypatch):
+    from personal_learning_app.api import llm
+
+    results = iter(
+        [
+            (None, "ACCESS_DENIED"),
+            ({LUNA: "2020-01-01", SOL: None, "unverified": None}, None),
+            (None, "INVALID_RESPONSE"),
+            ({"new-model": None}, None),
+        ]
+    )
+
+    async def fetch(key):
+        assert key == KEY
+        return next(results)
+
+    monkeypatch.setattr(llm, "list_models", fetch)
+    monkeypatch.setenv("OPENAI_EXECUTION_APPROVAL", "count-cost-risk-data-and-paid-approved")
+    c = signed_in
+    assert c.put(QUIZ, json=BODY).status_code == 200
+    initial = c.get(PATH).json()
+    assert c.post(SYNC, json={}).json()["last_error"] == "ACCESS_DENIED"
+    assert c.get(PATH).json() == initial
+    saved = c.post(SYNC, json={}).json()
+    assert saved["synced_at"] and not saved["last_error"]
+    assert [m["status"] for m in saved["models"]] == ["RETIRED", "SELECTABLE", "UNVERIFIED"]
+    assert c.get(PATH).json()["models"] == [SOL]
+    assert_error(c.put(GRADE, json=BODY), 409, "MODEL_UNAVAILABLE")
+    assert c.put(GRADE, json=BODY | {"model": "unverified"}).status_code == 422
+    assert c.post(SYNC, json={}).json() == saved | {"last_error": "INVALID_RESPONSE"}
+    assert c.get(MODELS).json() == saved | {"last_error": "INVALID_RESPONSE"}
+    assert c.post(SYNC, json={}).json()["models"][1]["status"] == "CHECK_ACCESS"
+    assert c.get(PATH).json()["policies"] == initial["policies"]
+    assert KEY not in str(database_state(migrated_engine))
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-other-test-project")
+    assert c.get(MODELS).json()["synced_at"] is None
+    assert c.get(PATH).json() == initial
+
+
+def test_sync_excludes_another_refresh_and_policy_save(signed_in, monkeypatch):
+    from personal_learning_app.api import llm
+
+    barrier = Barrier(2, timeout=10)
+
+    async def fetch(key):
+        barrier.wait()
+        barrier.wait()
+        return {SOL: None}, None
+
+    monkeypatch.setattr(llm, "list_models", fetch)
+    monkeypatch.setenv("OPENAI_EXECUTION_APPROVAL", "count-cost-risk-data-and-paid-approved")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        sync = pool.submit(signed_in.post, SYNC, json={})
+        barrier.wait()
+        assert_error(signed_in.post(SYNC, json={}), 409, "SYNC_BUSY")
+        assert_error(signed_in.put(QUIZ, json=BODY), 409, "SYNC_BUSY")
+        barrier.wait()
+        assert sync.result(timeout=10).status_code == 200
+    assert_error(signed_in.put(QUIZ, json=BODY), 409, "MODEL_UNAVAILABLE")

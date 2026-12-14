@@ -55,6 +55,8 @@ const reasons: Record<string, string> = {
   SCOPE_DISABLED: '비활성화된 지식 범위입니다.',
   SCOPE_NOT_FOUND: '등록된 지식 범위를 찾지 못했습니다.',
   CONFIGURATION_CONFLICT: '다른 화면에서 먼저 저장했습니다. 입력을 확인한 후 최신 설정을 불러와 주세요.',
+  SYNC_BUSY: '모델 목록을 갱신 중입니다. 완료 후 다시 저장하세요.',
+  MODEL_UNAVAILABLE: '목록이 바뀌었습니다. 최신 설정을 불러와 모델을 확인하세요.',
   PRICE_UNAVAILABLE: '등록 단가를 확인할 수 없습니다. 사용 가능한 모델을 다시 확인해 주세요.',
   KEY_UNAVAILABLE: '서버의 OpenAI 키 설정을 확인해 주세요.',
   NOT_CONFIGURED: '문제 생성과 채점 설정이 아직 준비되지 않았습니다.',

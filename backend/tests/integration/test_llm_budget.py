@@ -327,6 +327,7 @@ def test_migration_preserves_old_attempts_without_reserving(database_engine, mig
         "review_proposals": [],
         "review_decisions": [],
         "llm_input_counts": [],
+        "llm_model_catalogs": [],
         "llm_budget_months": [],
         "llm_reservations": [],
         "llm_cost_events": [],

@@ -4,9 +4,11 @@ import asyncio
 import os
 import re
 import ssl
+from datetime import date
 
 import httpx2
 
+from personal_learning_app.json_input import decode_json_object
 from personal_learning_app.learning_llm import (
     LearningLlmError,
     QuizGenerationRequest,
@@ -142,3 +144,74 @@ class OpenAILearningLlmClient:
 
     def _client(self) -> httpx2.AsyncClient:
         return _client(self._call.policy.timeout_seconds, self._transport)
+
+
+MAX_CATALOG_BYTES = 2 * 1024 * 1024
+
+
+def parse_models(raw: bytes) -> dict[str, str | None]:
+    data = decode_json_object(raw, MAX_CATALOG_BYTES)
+    rows = data.get("data")
+    if (
+        data.get("object") != "list"
+        or not isinstance(rows, list)
+        or not 1 <= len(rows) <= 5000
+        or data.get("has_more", False) is not False
+    ):
+        raise ValueError
+    models = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("object") != "model":
+            raise ValueError
+        name = row.get("id")
+        shutdown = row.get("shutdown_date")
+        if (
+            not isinstance(name, str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}", name)
+            or name in models
+            or type(row.get("created")) is not int
+            or row["created"] < 0
+            or not isinstance(row.get("owned_by"), str)
+            or not row["owned_by"].strip()
+            or (
+                shutdown is not None
+                and (
+                    not isinstance(shutdown, str)
+                    or date.fromisoformat(shutdown).isoformat() != shutdown
+                )
+            )
+        ):
+            raise ValueError
+        models[name] = shutdown
+    return models
+
+
+async def list_models(key: str) -> tuple[dict | None, str | None]:
+    if not execution_approved() or key != openai_api_key():
+        return None, "DISABLED"
+    try:
+        async with asyncio.timeout(6), _client(6) as client:
+            async with client.stream(
+                "GET",
+                "https://api.openai.com/v1/models",
+                headers={"Authorization": f"Bearer {key}", "Accept-Encoding": "identity"},
+            ) as response:
+                if response.status_code in (401, 403):
+                    return None, "ACCESS_DENIED"
+                if response.status_code != 200:
+                    return None, "PROVIDER_ERROR"
+                if response.headers.get("content-encoding", "identity").lower() != "identity":
+                    return None, "INVALID_RESPONSE"
+                raw = bytearray()
+                async for chunk in response.aiter_bytes():
+                    if len(raw) + len(chunk) > MAX_CATALOG_BYTES:
+                        return None, "INVALID_RESPONSE"
+                    raw.extend(chunk)
+                models = parse_models(bytes(raw))
+                if any(key in name for name in models):
+                    return None, "INVALID_RESPONSE"
+                return models, None
+    except TimeoutError, OSError, httpx2.HTTPError:
+        return None, "CONNECTION_FAILED"
+    except ValueError:
+        return None, "INVALID_RESPONSE"

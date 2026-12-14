@@ -129,3 +129,35 @@ def test_reload_updates_availability_and_protects_other_draft(quiz_browser, monk
         expect(grading.get_by_label("최대 출력 토큰")).to_have_value("6000")
         expect(grading.get_by_role("combobox")).to_have_value("gpt-6.2-sol")
     assert not quiz_browser.generations and not quiz_browser.llm.calls
+
+
+def test_explicit_refresh_preserves_draft_and_previous_list(quiz_browser, monkeypatch):
+    from personal_learning_app.api import llm
+
+    calls = []
+
+    async def models(key):
+        calls.append(key)
+        if len(calls) == 1:
+            return {"gpt-6.2-sol": None, "unknown": None}, None
+        return None, "ACCESS_DENIED"
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-fake-only-browser")
+    monkeypatch.setenv("OPENAI_EXECUTION_APPROVAL", "count-cost-risk-data-and-paid-approved")
+    monkeypatch.setattr(llm, "list_models", models)
+    page = quiz_browser.page
+    page.goto("/settings/llm")
+    browser_login(page)
+    region = page.get_by_role("region", name="퀴즈 출제")
+    update = page.get_by_role("button", name="모델 목록 업데이트")
+    expect(update).to_be_enabled()
+    fill(region, "gpt-6-luna", "6000")
+    assert not calls
+    update.click()
+    expect(region.get_by_role("combobox")).to_have_value("")
+    expect(region.get_by_label("최대 출력 토큰")).to_have_value("6000")
+    expect(region.get_by_role("button")).to_be_disabled()
+    update.click()
+    expect(page.get_by_text("목록 갱신 실패", exact=False)).to_be_visible()
+    expect(region.locator("select option")).to_have_text(["모델 선택", "gpt-6.2-sol"])
+    assert len(calls) == 2 and not quiz_browser.llm.calls
