@@ -23,6 +23,7 @@
 - [LLM 실행 상세 설계](docs/design/llm-execution.md)에서 OpenAI 지원 모델과 단가, 전송 범위, 채점·오류·비용 처리 및 품질 평가 기준을 설명합니다. 목적별 설정을 저장해도 실제 유료 작업은 시작되지 않습니다.
 - [실행·운영 문서](docs/operations.md): 최초 설정·기동·개발·테스트와 현재 검증 한계입니다.
 - [구현 계획](docs/implementation-plan.md): 앱 전용 1~7단계의 작업 범위·선행 조건·검증·완료 기준과 진행 상태입니다.
+- [UI/UX 개선 계획](docs/ui-ux-improvement-plan.md)에서 화면별 개선안, 사용 가이드, 관리 기능과 모델 목록의 구현 순서를 확인할 수 있습니다.
 - [개발 작업 흐름](docs/development-workflow.md): Issue·브랜치·스킬 기반 PR 작성·Codex 리뷰·CI·병합 절차입니다.
 - [테스트 실행 시간 개선 계획](docs/testing-improvement-plan.md): 집중 검증·계측·이미지 캐시와 DB 준비 재사용의 구현 범위·검증 기준입니다.
 - [프로젝트 작업 지침](AGENTS.md): 이 저장소의 작업·커밋·리뷰 규칙입니다.
