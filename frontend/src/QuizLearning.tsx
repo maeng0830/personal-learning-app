@@ -111,7 +111,7 @@ function TodayPage({ visit, csrf, enabled, navigate, onExpired }: Props) {
           </div>}
         </div>
       </section>
-      {session?.generation_status === 'PARTIAL' && <p>준비된 문제만 공개한 날입니다.</p>}
+      {session?.generation_status === 'PARTIAL' && <p>준비된 문제만 공개했습니다. 오늘 추가 출제는 하지 않습니다.</p>}
       {published && session && !query.error && !today.learning_state.recovery_required &&
         <TodayQuestions key={session.id} session={session} enabled={enabled} onExpired={onExpired} navigate={navigate} />}
     </>}
@@ -333,7 +333,7 @@ function SessionPage(props: Props & { sessionId: string; results: boolean }) {
     {!data && !session.error && <p role="status">학습 내용을 확인하고 있습니다.</p>}
     {data && <>
       <div className="session-progress">{data.session_date} · {data.valid_count}문제 중 {data.answered_count}문제 제출
-        {data.progress === 'ABANDONED' && <p>이 날짜의 답변 제출 기한이 지났습니다.</p>}
+        {data.progress === 'ABANDONED' && <p>날짜가 바뀌어 제출을 마쳤습니다. 이미 저장된 답변의 채점은 계속됩니다.</p>}
         {!data.published_at && <p role="status">{data.progress === 'FAILED'
           ? '출제가 종료되어 공개된 문제가 없습니다.' : '문제가 아직 공개되지 않았습니다.'}</p>}
       </div>
