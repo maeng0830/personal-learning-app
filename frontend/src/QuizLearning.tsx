@@ -25,17 +25,16 @@ function SessionSummary({ session }: { session: QuizSession }) {
   return <div className="session-summary">
     <p className="status-label">{session.progress === 'FAILED' && !session.published_at
       ? '문제를 준비하지 못해 종료' : statusText(session.progress)}</p>
-    <dl className="metrics">
-      <div><dt>풀 수 있는 문제</dt><dd>{session.valid_count}개</dd></div>
-      <div><dt>제출</dt><dd>{session.answered_count}개</dd></div>
-      <div><dt>채점 대기</dt><dd>{session.pending_grading_count}개</dd></div>
-      <div><dt>최종 미채점</dt><dd>{session.ungraded_count}개</dd></div>
-    </dl>
-    {session.valid_count > 0 && <progress aria-label="답변 제출 진행률" value={session.answered_count} max={session.valid_count} />}
+    {session.valid_count > 0 && <>
+      <p>총 {session.valid_count}문제 중 {session.answered_count}문제 제출</p>
+      <progress aria-label="답변 제출 진행률" value={session.answered_count} max={session.valid_count} />
+    </>}
+    {session.pending_grading_count > 0 && <p>저장된 답변 {session.pending_grading_count}개를 채점하고 있습니다.</p>}
+    {session.ungraded_count > 0 && <p>답변 {session.ungraded_count}개는 점수를 확정하지 못했습니다. 0점으로 처리하지 않습니다.</p>}
     {session.published_count > session.valid_count && <p className="help">근거가 바뀐 문제 {session.published_count - session.valid_count}개는 제외했습니다.</p>}
-    {session.generation_status === 'PARTIAL' && <p className="help">준비된 문제만 공개했습니다. 오늘 추가 출제는 하지 않습니다.</p>}
-    {session.progress === 'ABANDONED' && <p>날짜가 바뀌어 제출을 마쳤습니다. 이미 저장된 답변의 채점은 계속됩니다.</p>}
-    {session.progress === 'NO_VALID_ITEMS' && <p>지금 풀 수 있는 문제가 없습니다. 무효 문항을 대신할 문제는 생성하지 않습니다.</p>}
+    {session.generation_status === 'PARTIAL' && <p className="help">준비된 문제만 공개한 날입니다.</p>}
+    {session.progress === 'ABANDONED' && <p>이 날짜의 답변 제출 기한이 지났습니다.</p>}
+    {session.progress === 'NO_VALID_ITEMS' && <p>모든 문제가 제외되어 새로 제출할 수 없습니다.</p>}
   </div>
 }
 
@@ -111,7 +110,7 @@ function TodayPage({ visit, csrf, enabled, navigate, onExpired }: Props) {
           </div>}
         </div>
       </section>
-      {session?.generation_status === 'PARTIAL' && <p>준비된 문제만 공개했습니다. 오늘 추가 출제는 하지 않습니다.</p>}
+      {session?.generation_status === 'PARTIAL' && <p>준비된 문제만 공개한 날입니다.</p>}
       {published && session && !query.error && !today.learning_state.recovery_required &&
         <TodayQuestions key={session.id} session={session} enabled={enabled} onExpired={onExpired} navigate={navigate} />}
     </>}
@@ -333,7 +332,7 @@ function SessionPage(props: Props & { sessionId: string; results: boolean }) {
     {!data && !session.error && <p role="status">학습 내용을 확인하고 있습니다.</p>}
     {data && <>
       <div className="session-progress">{data.session_date} · {data.valid_count}문제 중 {data.answered_count}문제 제출
-        {data.progress === 'ABANDONED' && <p>날짜가 바뀌어 제출을 마쳤습니다. 이미 저장된 답변의 채점은 계속됩니다.</p>}
+        {data.progress === 'ABANDONED' && <p>이 날짜의 답변 제출 기한이 지났습니다.</p>}
         {!data.published_at && <p role="status">{data.progress === 'FAILED'
           ? '출제가 종료되어 공개된 문제가 없습니다.' : '문제가 아직 공개되지 않았습니다.'}</p>}
       </div>
@@ -366,7 +365,7 @@ function HistoryPage({ search, enabled, onExpired, navigate }: Props & { search:
   }
   return <>
     <h1 tabIndex={-1} id="learning-title">학습 이력</h1>
-    <p className="intro">날짜별 진행 상태와 이전에 저장한 답변·결과를 확인합니다.</p>
+    <p className="intro">날짜를 골라 문제를 다시 읽거나 결과에서 저장한 답변과 해설을 확인하세요.</p>
     <ErrorNotice error={query.error} refresh={query.refresh} />
     {!data && !query.error && <p role="status">학습 이력을 확인하고 있습니다.</p>}
     {search && <Link path="/history" navigate={navigate}>최신 이력으로 이동</Link>}
@@ -388,15 +387,18 @@ const objectiveNames: Record<string, string> = {
 }
 function UnitList({ title, units, limit }: { title: string; units: LearningUnitSummary[]; limit: number }) {
   return <section aria-label={title}>
-    <h2>{title}</h2><p className="help">최대 {limit}개를 표시합니다.</p>
-    {units.length === 0 ? <p>해당하는 학습 단위가 없습니다.</p> : <ul className="learning-units">{units.map(unit =>
+    <h2>{title}</h2>
+    {units.length === limit && <p className="help">최대 {limit}개를 표시합니다.</p>}
+    {units.length === 0 ? <p>아직 해당하는 내용이 없습니다.</p> : <ul className="learning-units">{units.map(unit =>
       <li key={JSON.stringify([unit.vault_id, unit.concept_id, unit.objective])}>
         <h3>{unit.title} · {objectiveNames[unit.objective] ?? unit.objective}</h3>
-        <p className="help">Vault: {unit.vault_id} · 개념: {unit.concept_id}</p>
+        <details><summary>학습 기록 상세</summary>
+          <p>보관함 ID {unit.vault_id} · 개념 ID {unit.concept_id}</p>
+          {unit.theta !== null && <p>숙련도 {unit.theta.toFixed(3)} (−3~3) · 반영된 답변 {unit.effective_answer_count}개</p>}
+        </details>
         {unit.theta === null ? <p>유효한 평가 기록이 아직 없습니다.</p> : <>
-          <p>숙련도 계산값: {unit.theta.toFixed(3)} · 유효 답변 {unit.effective_answer_count}개</p>
           {unit.next_review_at && <p>다음 복습: {new Date(unit.next_review_at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} (한국 시간)</p>}
-          {unit.high_confidence_error_count > 0 && <p>최근 고확신 오답 {unit.high_confidence_error_count}개</p>}
+          {unit.high_confidence_error_count > 0 && <p>최근 확신했던 오답 {unit.high_confidence_error_count}개</p>}
         </>}
         {unit.reasons.length > 0 && <p className="help">현재 새 출제 조건을 충족하지 않습니다. 이전 학습 기록은 보존됩니다.</p>}
       </li>)}</ul>}
@@ -407,30 +409,32 @@ function LearningSummaryPage({ enabled, onExpired }: Props) {
   const data = query.data
   return <>
     <h1 tabIndex={-1} id="learning-title">학습 현황</h1>
-    <p className="intro">게시된 학습 계산과 현재 출제 가능한 범위를 함께 확인합니다.</p>
+    <p className="intro">복습할 개념과 헷갈렸던 내용을 확인하세요. 같은 개념도 비교와 적용처럼 학습 목표에 따라 따로 집계합니다.</p>
     <ErrorNotice error={query.error} refresh={query.refresh} />
     {!data && !query.error && <p role="status">학습 현황을 확인하고 있습니다.</p>}
     {data && <>
-      <p className="help">게시 버전 {data.published_source_version} · 입력 버전 {data.source_version}</p>
-      {data.pending && <p role="status">학습 상태 계산 중입니다. 아래 값은 이전에 게시된 결과이며 최신 입력의 결과가 아닙니다.</p>}
+      {data.pending && <p role="status">학습 상태 계산 중입니다. 아래에는 이전 결과가 표시됩니다.</p>}
       {data.recovery_required && <p role="status">복원 확인 대기 중입니다. 게시된 값을 최신 학습 상태로 신뢰할 수 없습니다.</p>}
       {!data.projection_available && <p role="status">게시된 계산 버전을 확인하지 못해 수치를 표시하지 않습니다.</p>}
       {data.counts && <>
         <dl className="metrics">
-          <div><dt>유효 평가가 있는 단위</dt><dd>{data.counts.studied}개</dd></div>
-          <div><dt>평가 전 출제 가능 단위</dt><dd>{data.counts.new}개</dd></div>
-          <div><dt>복습 예정일 도래·출제 가능</dt><dd>{data.counts.due}개</dd></div>
-          <div><dt>고확신 오답 기록이 있는 단위</dt><dd>{data.counts.misconception}개</dd></div>
+          <div><dt>복습할 내용</dt><dd>{data.counts.due}개</dd></div>
+          <div><dt>확신했던 오답이 있는 내용</dt><dd>{data.counts.misconception}개</dd></div>
+          <div><dt>평가를 마친 내용</dt><dd>{data.counts.studied}개</dd></div>
+          <div><dt>새로 배울 내용</dt><dd>{data.counts.new}개</dd></div>
         </dl>
-        <p className="help">출제 가능 수는 현재 지식 조건을 기준으로 하며 실제 생성은 설정·예산·계산 완료 조건도 충족해야 합니다.
-          학습 기록 중 {data.counts.blocked_studied}개 단위는 현재 새 출제 조건을 충족하지 않습니다.</p>
-        <p className="help">숙련도는 -3~3의 초기 계산값이며 정답률이 아닙니다. 낮은 값부터 표시하며 별도의 취약 판정 임계값은 사용하지 않습니다.
-          고확신 오답은 확신도 3~4로 제출한 오답의 최근 기록이며 사실 검증 결과를 뜻하지 않습니다.</p>
-        <UnitList title="평가 전 출제 가능 단위" units={data.new_units} limit={data.preview_limit} />
-        <UnitList title="복습 예정일이 된 단위" units={data.due_units} limit={data.preview_limit} />
+        <p className="help">복습 예정일이 지난 내용도 포함합니다. 실제 출제는 설정과 예산에 따라 달라질 수 있습니다.</p>
+        <UnitList title="오늘 복습할 내용" units={data.due_units} limit={data.preview_limit} />
+        <p className="help">답변할 때 확신도 3 또는 4를 선택했지만 틀린 내용을 모았습니다.</p>
+        <UnitList title="맞다고 확신했지만 틀린 내용" units={data.misconception_units} limit={data.preview_limit} />
         <UnitList title="숙련도가 낮은 순서" units={data.weakest_units} limit={data.preview_limit} />
-        <UnitList title="고확신 오답 확인" units={data.misconception_units} limit={data.preview_limit} />
+        <UnitList title="새로 출제할 수 있는 내용" units={data.new_units} limit={data.preview_limit} />
+        {data.counts.blocked_studied > 0 && <p>이전에 공부한 내용 중 {data.counts.blocked_studied}개는 현재 새로 출제할 수 없습니다.</p>}
       </>}
+      <details><summary>계산 기준과 버전</summary>
+        <p>숙련도는 답변 점수와 문항 난도를 반영한 −3~3 사이의 값입니다. 확신도는 오답을 다시 살펴볼 때 사용합니다.</p>
+        <p className="help">게시 버전 {data.published_source_version} · 입력 버전 {data.source_version}</p>
+      </details>
     </>}
   </>
 }
