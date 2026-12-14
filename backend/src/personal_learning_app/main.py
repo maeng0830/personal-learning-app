@@ -252,6 +252,7 @@ def create_app(
 
     @app.get("/", include_in_schema=False)
     @app.get("/login", include_in_schema=False)
+    @app.get("/help", include_in_schema=False)
     @app.get("/today", include_in_schema=False)
     @app.get("/history", include_in_schema=False)
     @app.get("/learning", include_in_schema=False)

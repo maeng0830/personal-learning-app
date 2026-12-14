@@ -129,3 +129,9 @@ test('unauthorized and malformed GET responses never trigger POST', async t => {
     })
   }
 })
+
+test('403은 확인한 오류 코드에 따라 접속 주소와 로그인 상태를 구분한다', () => {
+  assert.match(new QuizRequestError(403, 'ORIGIN_REJECTED').message, /주소와 포트 번호/)
+  assert.match(new QuizRequestError(403, 'CSRF_REJECTED').message, /로그인 상태/)
+  assert.match(new QuizRequestError(403, 'OTHER').message, /접근 권한/)
+})

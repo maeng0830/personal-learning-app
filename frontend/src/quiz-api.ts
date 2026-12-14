@@ -98,12 +98,22 @@ const statuses: Record<string, string> = {
 }
 export function statusText(value: string): string { return statuses[value] ?? '상태 확인 중' }
 
+export function forbiddenMessage(code: string) {
+  if (code === 'ORIGIN_REJECTED') return '앱을 연 주소를 확인해 주세요. 설치할 때 지정한 주소와 포트 번호가 모두 같아야 합니다.'
+  if (code === 'CSRF_REJECTED') return '로그인 상태를 다시 확인해야 합니다. 입력한 내용을 따로 보관한 뒤 새로고침해 주세요.'
+  return '이 요청은 허용되지 않았습니다. 접근 권한을 확인해 주세요.'
+}
+
+export function errorCode(value: unknown) {
+  return object(value) && object(value.error) && typeof value.error.code === 'string' ? value.error.code : ''
+}
+
 export class QuizRequestError extends Error {
   readonly status: number
   readonly code: string
   constructor(status: number, code: string) {
     super(status === 401 ? reasonText('AUTH_REQUIRED')
-      : status === 403 ? '요청을 확인하지 못했습니다. 로그인 상태를 다시 확인해 주세요.'
+      : status === 403 ? forbiddenMessage(code)
       : status === 422 ? code === 'INVALID_ANSWER' ? '답변과 확신도 입력을 확인해 주세요.' : '요청 내용을 확인해 주세요.'
       : status >= 500 ? '서버 연결을 확인하지 못했습니다. 입력은 이 화면에 보존합니다.'
       : reasonText(code))
@@ -124,11 +134,7 @@ export async function apiRequest(path: string, options: RequestInit = {}): Promi
     throw new Error('연결을 확인하지 못했습니다. 입력을 유지한 채 저장 상태를 다시 확인해 주세요.')
   }
   const value: unknown = await response.json()
-  if (!response.ok) {
-    let code = ''
-    if (object(value) && object(value.error) && typeof value.error.code === 'string') code = value.error.code
-    throw new QuizRequestError(response.status, code)
-  }
+  if (!response.ok) throw new QuizRequestError(response.status, errorCode(value))
   return value
 }
 export function postQuiz(path: string, csrf: string, body: object) {

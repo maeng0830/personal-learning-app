@@ -24,6 +24,28 @@ from personal_learning_app.recovery import prepare_restore
 pytestmark = pytest.mark.integration
 
 
+def test_guide_navigation_reloads_and_returns_without_generation(quiz_browser):
+    p, page = quiz_browser, quiz_browser.page
+    page.goto("/history")
+    browser_login(page)
+    page.get_by_role("link", name="사용 가이드").click()
+    expect(page.get_by_role("heading", name="사용 가이드")).to_be_focused()
+    expect(page.get_by_role("link", name="사용 가이드")).to_have_attribute("aria-current", "page")
+    page.go_back()
+    expect(page.get_by_role("heading", name="학습 이력")).to_be_focused()
+    page.go_forward()
+    page.set_viewport_size({"width": 360, "height": 700})
+    page.reload()
+    expect(page.get_by_role("button", name="메뉴 열기")).to_be_visible()
+    expect(page.get_by_text("내 계정")).not_to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.get_by_role("button", name="메뉴 열기").click()
+    page.get_by_text("내 계정").click()
+    page.get_by_role("button", name="로그아웃").click()
+    expect(page.get_by_role("link", name="로그인 화면으로 이동")).to_be_visible()
+    assert not p.generations and not p.submissions and p.llm.calls == ()
+
+
 def test_history_and_summary_navigation_never_start_generation(quiz_browser):
     p = quiz_browser
     page = p.page
@@ -142,9 +164,18 @@ def test_overview_mobile_text_is_safe_and_revoked_auth_removes_data(quiz_browser
     assert page.locator("img").count() == 0
     assert page.evaluate("window.executed === undefined")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    menu = page.get_by_role("button", name="메뉴 열기")
+    menu.focus()
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("button", name="메뉴 닫기")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(menu).to_be_focused()
+    menu.click()
     page.get_by_role("link", name="학습 이력", exact=True).focus()
     page.keyboard.press("Enter")
     expect(page.get_by_role("heading", name="학습 이력", exact=True)).to_be_focused()
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    menu.click()
     page.get_by_role("link", name="학습 현황", exact=True).click()
     reset_password(p.engine, PASSWORD + "-replacement")
     page.evaluate("window.dispatchEvent(new Event('focus'))")

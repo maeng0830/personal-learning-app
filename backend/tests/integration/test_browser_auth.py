@@ -68,7 +68,44 @@ def browser_page(chromium, browser_app):
 def browser_login(page):
     page.get_by_label("관리자 비밀번호").fill(PASSWORD)
     page.get_by_label("관리자 비밀번호").press("Enter")
-    expect(page.get_by_text("로그인되었습니다.", exact=True)).to_be_visible()
+    expect(page.locator("main.learning-shell")).to_be_visible()
+
+
+def browser_logout(page):
+    page.get_by_text("내 계정", exact=True).click()
+    expect(page.get_by_text("로그인 만료 시각")).to_be_visible()
+    page.get_by_role("button", name="로그아웃", exact=True).click()
+
+
+def test_public_guide_and_rejected_login(browser_page, migrated_engine):
+    initialize_admin(migrated_engine, PASSWORD)
+    page = browser_page
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+    page.goto("/login")
+    page.get_by_role("link", name="사용 가이드").click()
+    expect(page.get_by_role("heading", name="처음 설정하기")).to_be_visible()
+    page.reload()
+    expect(page.get_by_role("heading", name="사용 가이드")).to_be_visible()
+    expect(page.get_by_role("navigation")).to_have_count(0)
+    page.get_by_role("link", name="로그인 화면으로 이동").click()
+    for code, message in [
+        ("ORIGIN_REJECTED", "포트 번호"),
+        ("CSRF_REJECTED", "로그인 상태"),
+        ("UNKNOWN", "접근 권한"),
+    ]:
+        page.route(
+            "**/auth/login",
+            lambda route, *, reason=code: route.fulfill(
+                status=403, json={"error": {"code": reason, "message": "internal-only"}}
+            ),
+            times=1,
+        )
+        page.get_by_label("관리자 비밀번호").fill(PASSWORD)
+        page.get_by_role("button", name="로그인", exact=True).click()
+        expect(page.get_by_role("alert")).to_contain_text(message)
+        expect(page.get_by_role("alert")).not_to_contain_text("internal-only")
+    assert not any("/api/v1/quiz/" in url for url in requests)
 
 
 def test_browser_setup_login_refresh_reconnect_and_logout(browser_page, migrated_engine):
@@ -93,7 +130,7 @@ def test_browser_setup_login_refresh_reconnect_and_logout(browser_page, migrated
         "fetch('/api/v1/auth/session').then(r => r.json()).then(r => r.expires_at)"
     )
     page.reload()
-    expect(page.get_by_text("로그인되었습니다.", exact=True)).to_be_visible()
+    expect(page.locator("main.learning-shell")).to_be_visible()
     assert (
         page.evaluate("fetch('/api/v1/auth/session').then(r => r.json()).then(r => r.expires_at)")
         == expires
@@ -101,8 +138,8 @@ def test_browser_setup_login_refresh_reconnect_and_logout(browser_page, migrated
     reconnected = page.context.new_page()
     try:
         reconnected.goto(page.url)
-        expect(reconnected.get_by_text("로그인되었습니다.", exact=True)).to_be_visible()
-        reconnected.get_by_role("button", name="로그아웃", exact=True).click()
+        expect(reconnected.locator("main.learning-shell")).to_be_visible()
+        browser_logout(reconnected)
         expect(reconnected.get_by_label("관리자 비밀번호")).to_be_visible()
     finally:
         reconnected.close()
@@ -143,7 +180,7 @@ def test_browser_csrf_and_cross_origin_requests_cannot_log_out(
     finally:
         foreign.close()
     page.reload()
-    expect(page.get_by_text("로그인되었습니다.", exact=True)).to_be_visible()
+    expect(page.locator("main.learning-shell")).to_be_visible()
 
 
 def test_browser_outage_preserves_cookie_and_password_reset_revokes_session(
@@ -156,7 +193,7 @@ def test_browser_outage_preserves_cookie_and_password_reset_revokes_session(
     _, app = browser_app
     ready = app.state.database.readiness_code
     monkeypatch.setattr(app.state.database, "readiness_code", lambda: "DATABASE_UNAVAILABLE")
-    page.get_by_role("button", name="로그아웃", exact=True).click()
+    browser_logout(page)
     expect(
         page.get_by_text("서버에 연결할 수 없습니다. 잠시 후 다시 확인해 주세요.")
     ).to_be_visible()
@@ -168,7 +205,7 @@ def test_browser_outage_preserves_cookie_and_password_reset_revokes_session(
     assert any(cookie["name"] == "pla_session" for cookie in page.context.cookies())
     monkeypatch.setattr(app.state.database, "readiness_code", ready)
     page.get_by_role("button", name="다시 확인").click()
-    expect(page.get_by_text("로그인되었습니다.", exact=True)).to_be_visible()
+    expect(page.locator("main.learning-shell")).to_be_visible()
     reset_password(migrated_engine, "new-browser-test-only-password")
     page.reload()
     expect(page.get_by_label("관리자 비밀번호")).to_be_visible()
