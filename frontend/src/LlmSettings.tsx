@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useApiQuery } from './useApiQuery'
+import ModelCatalog from './ModelCatalog'
 import { apiRequest, object, QuizRequestError, required } from './quiz-api'
 
 const path = '/api/v1/llm/policies'
@@ -192,6 +193,7 @@ function PolicyForm({ purpose, settings, enabled, csrf, onExpired, update }: Pro
 export default function LlmSettings(props: Props) {
   const { enabled, onExpired } = props
   const [data, setData] = useState<Settings | null>(null)
+  const updateModels = useCallback((models: string[]) => setData(previous => previous && { ...previous, models }), [])
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
@@ -215,8 +217,9 @@ export default function LlmSettings(props: Props) {
       <button type="button" className="secondary" onClick={() => { setFailed(false); setAttempt(n => n + 1) }}>다시 시도</button>
     </div> : <p role="status">설정을 확인하고 있습니다.</p>)}
     {data && <>
+      <ModelCatalog {...props} update={updateModels} />
       {!data.key_available && <p className="error-notice" role="alert">서버에 유효한 형식의 OpenAI 키가 없어 저장할 수 없습니다. 서버 환경변수 OPENAI_API_KEY를 설정하고 앱을 다시 기동해 주세요.</p>}
-      {!data.models.length && <p className="error-notice" role="alert">등록 단가가 있는 모델이 없어 저장할 수 없습니다.</p>}
+      {!data.models.length && <p className="error-notice" role="alert">지금 선택 가능한 모델이 없습니다. 모델별 선택 조건을 확인하세요.</p>}
       {purposes.map(purpose => <PolicyForm key={purpose} {...props} purpose={purpose} settings={data}
         update={result => setData(previous => previous && mergeSettings(previous, purpose, result))} />)}
     </>}

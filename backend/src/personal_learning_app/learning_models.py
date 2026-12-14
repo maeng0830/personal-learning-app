@@ -41,6 +41,19 @@ class LlmInputCount(Base):
     tokens: Mapped[int | None] = mapped_column(Integer)
 
 
+class LlmModelCatalog(Base):
+    __tablename__ = "llm_model_catalogs"
+    __table_args__ = (
+        CheckConstraint("key_digest ~ '^[0-9a-f]{64}$'", name="catalog_digest"),
+        CheckConstraint("jsonb_typeof(models) = 'object'", name="catalog_models"),
+    )
+
+    key_digest: Mapped[str] = mapped_column(Text, primary_key=True)
+    models: Mapped[dict] = mapped_column(JSONB)
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+
+
 class LlmPolicy(Base):
     __tablename__ = "llm_policies"
     __table_args__ = (
