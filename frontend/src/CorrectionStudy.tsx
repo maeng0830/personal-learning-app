@@ -41,7 +41,7 @@ function Approval({ study, path, enabled, csrf, onExpired, refresh }: Props & {
     <fieldset disabled={!enabled || pending}>
       <label className="choice">
         <input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
-        정정 설명과 현재 Claim의 내용·적용 조건·근거를 확인했습니다.
+        수정 이유와 현재 내용의 적용 조건·근거를 확인했습니다.
       </label>
       <button disabled={!confirmed} onClick={() => void approve()}>{pending ? '승인 상태 확인 중' : '학습 범위에 추가'}</button>
     </fieldset>
@@ -82,11 +82,11 @@ export default function CorrectionStudy(props: Props) {
   const [claim, setClaim] = useState('')
   return <section>
     <h2>정정 내용 학습</h2>
-    <p>학습할 Claim을 하나씩 선택해 승인합니다. 승인해도 점수나 숙련도는 바뀌지 않습니다.</p>
-    <label htmlFor="study-claim">학습할 Claim</label>
+    <p>하나씩 선택해 내용을 확인하고 승인하세요. 승인하지 않은 내용은 계속 제외됩니다. 승인해도 점수나 숙련도는 바뀌지 않습니다.</p>
+    <label htmlFor="study-claim">학습할 내용</label>
     <select id="study-claim" value={claim} onChange={event => setClaim(event.target.value)}>
-      <option value="">Claim 선택</option>
-      {props.issue.claims.map(id => <option key={id} value={id}>{id}</option>)}
+      <option value="">내용 선택</option>
+      {props.issue.claims.map((id, i) => <option key={id} value={id}>내용 {i + 1} · {id}</option>)}
     </select>
     {claim && <StudyDetail key={claim} {...props} claim={claim} />}
   </section>

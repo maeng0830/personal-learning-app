@@ -99,6 +99,7 @@ def test_multiple_days_feed_due_selection_and_history_without_duplicate_effects(
     original_responses = first["responses"]
     p.now += timedelta(days=1, minutes=1)
     page.goto("/learning")
+    page.get_by_text("계산 기준과 버전").click()
     expect(page.get_by_text("게시 버전 4 · 입력 버전 4", exact=True)).to_be_visible()
     summary = page.request.get(p.origin + "/api/v1/learning/summary").json()
     assert summary["counts"]["due"] >= 1
@@ -135,6 +136,7 @@ def test_multiple_days_feed_due_selection_and_history_without_duplicate_effects(
     page.goto("/history")
     expect(page.locator("article")).to_have_count(2)
     page.goto("/learning")
+    page.get_by_text("계산 기준과 버전").click()
     expect(page.get_by_text("게시 버전 8 · 입력 버전 8", exact=True)).to_be_visible()
     assert len(p.generations) == 2 and len(p.submissions) == 8
     assert len([c for c in p.llm.calls if c[0] == "SUBJECTIVE_GRADING"]) == 2
@@ -254,6 +256,7 @@ def test_midnight_and_withdrawal_keep_original_score_and_exclude_effect(
     page.goto("/history")
     expect(page.locator("article")).to_have_count(1)
     page.goto("/learning")
+    page.get_by_text("계산 기준과 버전").click()
     expect(page.get_by_text("게시 버전 2 · 입력 버전 2", exact=True)).to_be_visible()
     assert database_state(p.engine) == before
     assert len(p.generations) == 1 and len(p.submissions) == 1

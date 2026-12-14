@@ -94,7 +94,8 @@ def test_inbox_stale_confirmation_and_sync(inbox):
         timeout=10000
     )
     expect(page.get_by_text("학습 범위에 추가되지 않습니다.", exact=False)).to_be_visible()
-    page.get_by_label("학습할 Claim").select_option("claim:demo:ready-only")
+    expect(page.locator('[aria-current="step"]')).to_have_text("학습 여부 결정")
+    page.get_by_label("학습할 내용").select_option("claim:demo:ready-only")
     add = page.get_by_role("button", name="학습 범위에 추가")
     expect(add).to_be_disabled()
     confirm.check()
@@ -164,7 +165,7 @@ def test_study_approval_does_not_restore_invalidated_score(review_quiz):
     apply(p.engine, full)
     assert receive(p, report(request, full=full)) == "COMPLETED"
     page.reload()
-    page.get_by_label("학습할 Claim").select_option("claim:demo:ready-only")
+    page.get_by_label("학습할 내용").select_option("claim:demo:ready-only")
     page.get_by_role("checkbox").check()
     page.get_by_role("button", name="학습 범위에 추가").click()
     expect(page.get_by_text("현재 내용의 학습 편입을 승인했습니다.")).to_be_visible(timeout=10000)

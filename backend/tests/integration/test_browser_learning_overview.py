@@ -53,9 +53,10 @@ def test_history_and_summary_navigation_never_start_generation(quiz_browser):
     browser_login(page)
     expect(page.get_by_text("아직 학습 이력이 없습니다.", exact=True)).to_be_visible()
     page.get_by_role("link", name="학습 현황", exact=True).click()
+    page.get_by_text("계산 기준과 버전").click()
     expect(page.get_by_text("게시 버전 0 · 입력 버전 0", exact=True)).to_be_visible()
     expect(
-        page.get_by_role("region", name="평가 전 출제 가능 단위", exact=True).locator("li")
+        page.get_by_role("region", name="새로 출제할 수 있는 내용", exact=True).locator("li")
     ).to_have_count(5)
     page.reload()
     expect(page.get_by_role("heading", name="학습 현황", exact=True)).to_be_visible()
@@ -67,9 +68,12 @@ def test_history_and_summary_navigation_never_start_generation(quiz_browser):
     card.get_by_role("button", name="답변 제출", exact=True).click()
     expect(card.get_by_text("학습 반영 완료", exact=True)).to_be_visible(timeout=15000)
     page.get_by_role("link", name="학습 현황", exact=True).click()
+    page.get_by_text("계산 기준과 버전").click()
     expect(page.get_by_text("게시 버전 1 · 입력 버전 1", exact=True)).to_be_visible()
     expect(
-        page.get_by_role("region", name="고확신 오답 확인").get_by_text("최근 고확신 오답 1개")
+        page.get_by_role("region", name="맞다고 확신했지만 틀린 내용").get_by_text(
+            "최근 확신했던 오답 1개"
+        )
     ).to_be_visible()
     page.get_by_role("link", name="학습 이력", exact=True).click()
     expect(page.locator("article")).to_have_count(1)
@@ -126,6 +130,7 @@ def test_summary_pending_unpublished_and_recovery_are_explicit(quiz_browser):
     card.get_by_role("button", name="답변 제출", exact=True).click()
     expect(card.get_by_text("학습 반영 완료", exact=True)).to_be_visible(timeout=15000)
     page.get_by_role("link", name="학습 현황", exact=True).click()
+    page.get_by_text("계산 기준과 버전").click()
     expect(page.get_by_text("게시 버전 1 · 입력 버전 1", exact=True)).to_be_visible()
     with p.engine.begin() as connection:
         connection.execute(
@@ -160,7 +165,9 @@ def test_overview_mobile_text_is_safe_and_revoked_auth_removes_data(quiz_browser
     page.set_viewport_size({"width": 390, "height": 844})
     page.goto("/learning")
     browser_login(page)
-    expect(page.get_by_role("region", name="평가 전 출제 가능 단위").locator("li")).to_have_count(5)
+    expect(page.get_by_role("region", name="새로 출제할 수 있는 내용").locator("li")).to_have_count(
+        5
+    )
     assert page.locator("img").count() == 0
     assert page.evaluate("window.executed === undefined")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -204,6 +211,7 @@ def test_summary_converges_after_deferred_replay(quiz_browser, monkeypatch):
     expect(card.locator(".answer-result")).to_be_visible(timeout=10000)
     page.get_by_role("link", name="학습 현황", exact=True).click()
     expect(page.get_by_text("학습 상태 계산 중입니다.", exact=False)).to_be_visible()
+    page.get_by_text("계산 기준과 버전").click()
     expect(page.get_by_text("게시 버전 1 · 입력 버전 1", exact=True)).to_be_visible(timeout=15000)
     assert len(attempts) == 2
     state = database_state(p.engine)

@@ -234,3 +234,7 @@ body:has(.nav-drawer[open]) { overflow: hidden; }
 }
 .answer-result strong.correct { color: var(--pine); }
 .answer-result strong.incorrect { color: #a33c25; }
+
+.review-steps { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; list-style-position: inside; }
+.review-steps li { padding: 6px 10px; font-size: .9rem; border-radius: 8px; background: #f4f5ef; }
+.review-steps [aria-current] { background: var(--pine); color: white; font-weight: 700; }

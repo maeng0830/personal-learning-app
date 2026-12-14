@@ -98,8 +98,8 @@ function Proposal({ issue }: { issue: Issue }) {
       <h2>수정 이유와 근거</h2>
       <p className="preserve-lines">{issue.explanation}</p>
       <p className="preserve-lines">적용 조건 · {issue.version_scope}</p>
-      <p>대상 Claim · {issue.claims.join(', ')}</p>
-      <p className="help">과거 버전을 포함해 이 Claim을 참조한 문항은 {issue.related_item_count}개입니다.
+      <details><summary>관련 내용 {issue.claims.length}개 · ID 보기</summary>{issue.claims.join(', ')}</details>
+      <p className="help">과거 버전을 포함해 이 내용을 참조한 문항은 {issue.related_item_count}개입니다.
         실제 무효화 여부는 지식 동기화 시 판정합니다.</p>
       {issue.sources.map((entry, i) => <div key={i} className="review-row">
         <strong>근거 {i + 1} · {entry.kind}</strong>
@@ -109,8 +109,10 @@ function Proposal({ issue }: { issue: Issue }) {
     </section>
     <section>
       <h2>노트 한 곳 교체</h2>
-      <p>{issue.source_id} · {issue.source_snapshot_id}</p>
-      <p className="help">파일 시작을 0으로 센 UTF-8 바이트 위치 {issue.start_byte}</p>
+      <p>대상 노트 · {issue.source_id}</p>
+      <details><summary>노트 버전과 교체 위치</summary>
+        <p>{issue.source_snapshot_id}</p>
+        <p className="help">파일 시작을 0으로 센 UTF-8 바이트 위치 {issue.start_byte}</p></details>
       <div className="review-patch">
         <div><strong>원문</strong><p className="preserve-lines">{issue.before}</p></div>
         <div><strong>교체 문구</strong><p className="preserve-lines">{issue.after}</p></div>
@@ -188,6 +190,8 @@ function Decisions({ issue, enabled, csrf, onExpired, refresh }: Props & { issue
 
 function Detail(props: Props & { issueId: string }) {
   const { data, error, refresh } = useApiQuery(knowledge + '/issues/' + props.issueId, parseIssue, props.enabled, props.onExpired)
+  const step = data?.status === 'RESOLVED' ? 4 : data?.status !== 'APPROVED' ? 0
+    : data.request_status === 'SYNCING' ? 3 : data.request_status === 'PENDING_EXECUTION' ? 1 : 2
   return <>
     <h1 id="learning-title" tabIndex={-1}>수정안 검토</h1>
     <a href={path}>검토함으로 돌아가기</a>
@@ -197,7 +201,15 @@ function Detail(props: Props & { issueId: string }) {
     {data && data.id === props.issueId.toLowerCase() && <>
       <section>
         <h2 className="status-label" role="status">{status(data)}</h2>
-        <p>{data.scope_key} · {data.issue_id} · 수정안 {data.revision} · 이슈 버전 {data.version}</p>
+        <ol className="review-steps" aria-label="수정 진행 단계">
+          {['수정안 검토', '수정 승인', '노트 적용', '적용 확인', '학습 여부 결정'].map((label, index) =>
+            <li key={label} aria-current={index === step ? 'step' : undefined}>{label}</li>)}
+        </ol>
+        {(data.status === 'OPEN' || data.status === 'DEFERRED') && <p>근거와 교체 문구를 확인한 뒤 아래에서 승인하거나 이의를 제기하세요.</p>}
+        {data.request_status === 'PENDING_EXECUTION' && <p>승인을 저장했습니다. Vault에서 정정 작업을 시작해 주세요.</p>}
+        {data.request_status === 'APPLYING' && <p>Vault에 전달한 요청입니다. 작업 후 결과를 가져와 주세요.</p>}
+        {data.request_status === 'COMPLETED' && <p>노트 적용을 확인했습니다. 아래에서 학습할 내용을 선택하세요.</p>}
+        <details><summary>요청 정보</summary>{data.scope_key} · {data.issue_id} · 수정안 {data.revision} · 이슈 버전 {data.version}</details>
         {data.status === 'CONFLICT' && <p>새 원문에 맞는 수정안을 가져와 다시 승인해 주세요.</p>}
         {data.status === 'DISPUTED' && <p>새 수정안이 올 때까지 출제 차단이 유지됩니다.</p>}
         {data.request_status === 'FAILED_RETRYABLE' && <p>다음 Vault 작업에서 같은 요청 ID로 다시 시도할 수 있습니다.</p>}
