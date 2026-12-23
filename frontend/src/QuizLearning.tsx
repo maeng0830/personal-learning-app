@@ -6,6 +6,7 @@ import {
 } from './quiz-api'
 import type { Answer, ItemResult, LearningUnitSummary, QuizItem, QuizSession, Submission, createTodayEntry } from './quiz-api'
 import Help from './Help'
+import QuizText, { InlineCode } from './QuizText'
 import { Link } from './Navigation'
 import KnowledgeSync from './KnowledgeSync'
 import ReviewInbox from './ReviewInbox'
@@ -127,15 +128,26 @@ function TodayQuestions({ session, enabled, onExpired, navigate }: Pick<Props, '
   return <section className="today-list"><h2>오늘의 문제</h2>
     {items.map(item => <Link key={item.id} path={`/quiz/${session.id}?item=${item.id}`} navigate={navigate}>
       <span>{item.slot_no}</span>
-      <span>{item.question ?? '지금은 사용할 수 없는 문제입니다.'}</span>
+      <span><InlineCode text={item.question?.replace(/^```[\w.+-]*[ \t]*$/gm, '') ?? '지금은 사용할 수 없는 문제입니다.'} /></span>
       <small>{item.availability === 'INVALIDATED' ? '제외' : item.answered ? '제출 완료' : item.format === 'MCQ' ? '객관식' : '주관식'}</small>
     </Link>)}
   </section>
 }
 
-function ResultDetails({ result, availability }: { result: ItemResult; availability: string }) {
-  const answer = result.answer.format === 'MCQ' ? result.answer.choice_id : result.answer.text
+const letters = ['A', 'B', 'C', 'D']
+
+function ResultDetails({ result, availability, choices }: {
+  result: ItemResult; availability: string; choices: QuizItem['choices']
+}) {
   const invalid = availability === 'INVALIDATED' || result.availability === 'INVALIDATED'
+  function choiceText(id: string, number?: number) {
+    const visible = !invalid && availability === 'AVAILABLE' && result.availability === 'AVAILABLE'
+    const index = visible && choices ? choices.findIndex(c => c.choice_id === id) : -1
+    if (index >= 0 && choices) return <>{letters[index]}. <InlineCode text={choices[index].text} /></>
+    return number ? letters[number - 1] : '보기 확인 불가'
+  }
+  const answer = result.answer.format === 'MCQ'
+    ? choiceText(result.answer.choice_id, result.answer_choice_number) : result.answer.text
   return <div className="answer-result" aria-label="저장된 답변과 결과">
     <p className="status-label">답변 저장됨 · {statusText(invalid ? 'INVALIDATED' : result.grading_status)}</p>
     {!invalid && result.score !== null && result.max_score !== null &&
@@ -149,20 +161,22 @@ function ResultDetails({ result, availability }: { result: ItemResult; availabil
       <p>점수: {result.score === null
         ? ['PENDING', 'RETRY_WAIT', 'BLOCKED_BY_RECOVERY'].includes(result.grading_status) ? '채점 대기 중' : '최종 미채점'
         : `${result.score} / ${result.max_score}점`}</p>
-      {result.feedback && <p className="preserve-lines">{result.feedback}</p>}
+      {result.correct_choice_id && <p>정답 보기: {choiceText(result.correct_choice_id, result.correct_choice_number)}</p>}
+      {result.feedback && result.feedback !== result.explanation && <QuizText text={result.feedback} />}
       {Boolean(result.error_claims?.length) && <div><p>채점에서 다시 확인하도록 제안한 부분</p>
         <ul>{result.error_claims?.map((claim, index) => <li key={index}>{claim}</li>)}</ul></div>}
       {result.reason && <p>{result.grading_status === 'UNCERTAIN' ? result.reason : reasonText(result.reason)}</p>}
-      {result.correct_choice_id && <p>정답 보기: {result.correct_choice_id}</p>}
       {result.rubric && <details><summary>채점 기준과 예시 답변</summary>
         <ul>{result.rubric.criteria.map(point => <li key={point.criterion_id}>
-          {point.description} ({point.points}점)
+          <InlineCode text={point.description} /> ({point.points}점)
           {result.assessments?.filter(a => a.criterion_id === point.criterion_id).map(a =>
-            <p key={a.criterion_id}>{a.awarded_points}점 · {a.feedback}</p>)}
-        </li>)}</ul><p className="preserve-lines">{result.rubric.example_answer}</p>
+            <p key={a.criterion_id}>{a.awarded_points}점 · <InlineCode text={a.feedback} /></p>)}
+        </li>)}</ul><QuizText text={result.rubric.example_answer} />
       </details>}
-      {result.explanation && <details><summary>해설과 학습 근거</summary>
-        <p className="preserve-lines">{result.explanation}</p>
+      {result.explanation && <div className="quiz-explanation"><h3>해설</h3>
+        <QuizText text={result.explanation} />
+      </div>}
+      {Boolean(result.claims?.length) && <details><summary>학습 근거</summary>
         <ul>{result.claims?.map(claim => <li key={claim.claim_id} className="preserve-lines">{claim.statement}
           <p className="help">기술: {claim.qualifiers.technology} · 버전/범위: {claim.qualifiers.version_scope}
             {' · '}적용 상황: {claim.qualifiers.context}</p></li>)}</ul>
@@ -230,22 +244,23 @@ function QuestionCard({ item, csrf, enabled, canAnswer, readOnly, onExpired, ref
     }
   }
   return <article className="question-card" aria-labelledby={`question-${item.id}`}>
-    <p className="eyebrow">{item.slot_no}번 · {item.format === 'MCQ' ? '객관식' : '주관식'}</p>
-    <h2 tabIndex={-1} id={`question-${item.id}`} className="preserve-lines">{available ? item.question : '현재 사용할 수 없는 문제'}</h2>
+    <h2 tabIndex={-1} id={`question-${item.id}`}>{available
+      ? `${item.slot_no}번 · ${item.format === 'MCQ' ? '객관식' : '주관식'}` : '현재 사용할 수 없는 문제'}</h2>
+    {available && item.question && <QuizText text={item.question} />}
     {!available && <p role="status">{availability === 'INVALIDATED'
       ? '학습 근거가 바뀌어 이 문제는 제외했습니다.' : '근거를 확인하는 동안 새 답변을 잠시 받지 않습니다.'}</p>}
     {confirmed ? <>
       {!result.data && <p role="status">답변이 저장되었습니다. 결과를 확인하고 있습니다.</p>}
       <ErrorNotice error={result.error} refresh={result.refresh} />
-      {result.data && <ResultDetails result={result.data} availability={availability} />}
+      {result.data && <ResultDetails result={result.data} availability={availability} choices={item.choices} />}
     </> : readOnly ? <p>제출하지 않은 문제입니다.</p> : <>
       {!canAnswer && <p>지금은 새 답변을 제출할 수 없습니다. 저장된 답변은 유지됩니다.</p>}
       <form onSubmit={event => { void save(event) }} aria-label={`${item.slot_no}번 답변`} aria-busy={phase === 'saving'}>
         <fieldset disabled={locked}><legend>내 답변</legend>
-          {item.format === 'MCQ' ? item.choices?.map(option => <label className="choice" key={option.choice_id}>
+          {item.format === 'MCQ' ? item.choices?.map((option, index) => <label className="choice" key={option.choice_id}>
             <input type="radio" name={`answer-${item.id}`} value={option.choice_id} checked={choice === option.choice_id}
               onChange={() => setChoice(option.choice_id)} required />
-            <span>{option.choice_id}. {option.text}</span>
+            <span>{letters[index]}. <InlineCode text={option.text} /></span>
           </label>) : <>
             <label htmlFor={`answer-${item.id}`}>내 말로 설명해 주세요</label>
             <textarea id={`answer-${item.id}`} value={text} onChange={event => setText(event.target.value)} rows={5}

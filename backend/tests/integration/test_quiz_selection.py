@@ -98,6 +98,7 @@ def test_selection_is_deterministic_read_only_and_prior_uses_role(available, mig
     before = database_state(migrated_engine)
     plan = select_plan(migrated_engine, now)
     assert plan == select_plan(migrated_engine, now)
+    assert plan.prompt_version == "quiz-generation-v2"
     assert database_state(migrated_engine) == before
     assert [s.unit.objective for s in plan.slots] == ["ANALYZE", "APPLY", "COMPARE", "RECALL"]
     assert [c.target_b for c in plan.selection.choices] == [-0.4, 0.0, 0.3, 0.0]

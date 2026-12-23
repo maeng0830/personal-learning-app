@@ -22,6 +22,7 @@ export type Receipt = { response_id: string; grading_status: string; learning_st
 export type ItemResult = Receipt & {
   item_id: string; answer: Answer; confidence: number; availability: string; reasons: string[]
   score: number | null; max_score: number | null; feedback?: string; reason?: string | null
+  answer_choice_number?: number; correct_choice_number?: number
   correct_choice_id?: string | null; explanation?: string
   rubric?: { example_answer: string; criteria: { criterion_id: string; description: string; points: number }[] }
   assessments?: { criterion_id: string; awarded_points: number; feedback: string }[]
@@ -196,6 +197,9 @@ export function parseItemResult(value: unknown): ItemResult {
     Number.isInteger(value.confidence) && typeof value.availability === 'string' && strings(value.reasons) &&
     nullableScore(value.score) && nullableScore(value.max_score))
   for (const key of ['feedback', 'explanation']) required(value[key] === undefined || typeof value[key] === 'string')
+  for (const key of ['answer_choice_number', 'correct_choice_number']) {
+    if (value[key] !== undefined) required([1, 2, 3, 4].includes(value[key] as number))
+  }
   if (value.rubric !== undefined) {
     required(object(value.rubric) && typeof value.rubric.example_answer === 'string' && Array.isArray(value.rubric.criteria))
     for (const point of value.rubric.criteria) required(object(point) && typeof point.criterion_id === 'string' && typeof point.description === 'string' && Number.isInteger(point.points))

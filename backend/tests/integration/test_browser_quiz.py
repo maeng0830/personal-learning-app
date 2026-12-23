@@ -37,6 +37,7 @@ def quiz_runtime(database_settings, migrated_engine, monkeypatch):
         grading="GRADED",
         grading_error=None,
         reject_slot=None,
+        first_item_overrides={},
     )
     with Session(p.engine) as session:
         p.now = session_window(session.scalar(select(func.clock_timestamp())))[1] - timedelta(
@@ -104,6 +105,8 @@ def quiz_runtime(database_settings, migrated_engine, monkeypatch):
                     f"{slot.unit.objective}"
                 ),
             )
+            if slot.slot_no == 1:
+                item.update(p.first_item_overrides)
             item["claim_ids"] = [c.claim.claim_id for c in slot.claims]
             if p.reject_slot == "all" or slot.slot_no == p.reject_slot:
                 item["question"] = ""
@@ -217,12 +220,45 @@ def fill_answer(card, *, choice="A", confidence=3):
     ).check()
 
 
+def test_readable_question_and_solution_keep_original_choice_ids(quiz_browser):
+    p = quiz_browser
+    p.page.set_viewport_size({"width": 390, "height": 844})
+    command = "demo --name=" + "a" * 96
+    p.first_item_overrides = {
+        "question": (
+            f"다음 `demo` 명령을 확인하세요.\n```sh\n{command}\n```\n"
+            "1. 첫 조건을 확인하세요.\n2. <img src=x>를 그대로 읽으세요."
+        ),
+        "choices": [{"choice_id": f"s1-{n}", "text": f"보기 {n}"} for n in (4, 3, 2, 1)],
+        "correct_choice_id": "s1-3",
+        "explanation": "주어진 조건에서 `demo`가 적용됩니다.",
+    }
+    page = open_quiz(p)
+    card = page.locator("article").first
+    expect(card.get_by_role("heading", name="1번 · 객관식")).to_be_visible()
+    expect(card.locator("pre code")).to_have_text(command)
+    expect(card.locator("p code")).to_have_text("demo")
+    expect(card.locator("img")).to_have_count(0)
+    expect(card.get_by_text("<img src=x>", exact=False)).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    card.get_by_role("radio", name="A. 보기 4", exact=True).check()
+    card.get_by_role("radio", name="3 · 대체로 확신", exact=True).check()
+    card.get_by_role("button", name="답변 제출", exact=True).click()
+    expect(card.locator("dd").first).to_have_text("A. 보기 4")
+    expect(card.get_by_text("정답 보기: B. 보기 3", exact=True)).to_be_visible()
+    expect(card.get_by_text("주어진 조건에서", exact=False)).to_have_count(1)
+    expect(card.locator(".quiz-explanation code")).to_have_text("demo")
+    expect(card).not_to_contain_text("s1-")
+    assert p.submissions[0]["answer"]["choice_id"] == "s1-4"
+
+
 def test_browser_generation_answers_results_and_reconnect(quiz_browser):
     p = quiz_browser
     page = open_quiz(p)
     assert len(p.generations) == 1
     assert "정답 예시" not in page.content() and "correct_choice_id" not in page.content()
-    assert page.get_by_text("해설과 학습 근거").count() == 0
+    assert page.get_by_role("heading", name="해설").count() == 0
+    assert page.get_by_text("학습 근거", exact=True).count() == 0
     for index in range(4):
         if index:
             page.get_by_role("button", name="다음 문제").click()
@@ -356,7 +392,7 @@ def test_two_tabs_conflicting_submissions_show_saved_server_answer(published_qui
     )
     saved = state["responses"][0]["answer"]["choice_id"]
     for card in (first_card, other_card):
-        expect(card.locator("dd").first).to_have_text(saved)
+        expect(card.locator("dd").first).to_have_text(f"{saved}. 개발용 보기 {saved}")
 
 
 def test_permanent_invalidation_hides_question_and_result(published_quiz):
@@ -365,7 +401,7 @@ def test_permanent_invalidation_hides_question_and_result(published_quiz):
     card = page.locator("article").first
     fill_answer(card)
     card.get_by_role("button", name="답변 제출", exact=True).click()
-    expect(card.get_by_text("정답 보기: A", exact=True)).to_be_visible(timeout=10000)
+    expect(card.get_by_text("정답 보기: A. 개발용 보기 A", exact=True)).to_be_visible(timeout=10000)
     page.get_by_role("link", name="결과 모아 보기", exact=True).click()
     expect(page.get_by_text("1 / 1점", exact=True)).to_be_visible()
     card = page.locator("article").first
@@ -386,7 +422,8 @@ def test_permanent_invalidation_hides_question_and_result(published_quiz):
     expect(page.locator("article h2").filter(has_text="현재 사용할 수 없는 문제")).to_have_count(
         4, timeout=10000
     )
-    expect(card.get_by_text("정답 보기: A", exact=True)).not_to_be_visible(timeout=10000)
+    expect(card.get_by_text("정답 보기:")).not_to_be_visible(timeout=10000)
+    expect(card.locator("dd").first).to_have_text("A")
     expect(card.locator(".answer-result").get_by_text("내 답변", exact=True)).to_be_visible()
     expect(page.get_by_text("1 / 1점", exact=True)).not_to_be_visible()
     expect(page.get_by_text("최신 결과를 확인하고 있습니다.", exact=True)).to_be_visible()
@@ -399,7 +436,7 @@ def test_item_invalidation_precedes_list_and_summary(published_quiz):
     card = page.locator("article").first
     fill_answer(card)
     card.get_by_role("button", name="답변 제출", exact=True).click()
-    expect(card.get_by_text("정답 보기: A", exact=True)).to_be_visible(timeout=10000)
+    expect(card.get_by_text("정답 보기: A. 개발용 보기 A", exact=True)).to_be_visible(timeout=10000)
     page.get_by_role("link", name="결과 모아 보기", exact=True).click()
     expect(page.get_by_text("1 / 1점", exact=True)).to_be_visible()
     list_path = f"/api/v1/quiz/sessions/{p.daily_id}"
@@ -419,7 +456,8 @@ def test_item_invalidation_precedes_list_and_summary(published_quiz):
     expect(card.get_by_role("heading", name="현재 사용할 수 없는 문제", exact=True)).to_be_visible(
         timeout=10000
     )
-    expect(card.get_by_text("정답 보기: A", exact=True)).not_to_be_visible()
+    expect(card.get_by_text("정답 보기:")).not_to_be_visible()
+    expect(card.locator("dd").first).to_have_text("A")
     expect(card.locator(".answer-result").get_by_text("내 답변", exact=True)).to_be_visible()
     expect(page.get_by_text("1 / 1점", exact=True)).not_to_be_visible()
     expect(page.get_by_text("최신 결과를 확인하고 있습니다.", exact=True)).to_be_visible()

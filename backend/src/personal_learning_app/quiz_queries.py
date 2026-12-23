@@ -149,6 +149,13 @@ def item_result_view(session, item_id):
         score=None,
         max_score=None,
     )
+    if item.format == "MCQ":
+        # 보기를 숨긴 문항도 제출 당시 선택한 번호는 확인할 수 있습니다.
+        numbers = {
+            choice["choice_id"]: number
+            for number, choice in enumerate(response.input_snapshot["item"]["choices"], start=1)
+        }
+        result["answer_choice_number"] = numbers[response.answer["choice_id"]]
     if invalid:
         result["grading_status"] = "INVALIDATED"
         result["learning_status"] = "EXCLUDED"
@@ -164,6 +171,7 @@ def item_result_view(session, item_id):
         )
         if item.format == "MCQ":
             result["correct_choice_id"] = response.input_snapshot["item"]["correct_choice_id"]
+            result["correct_choice_number"] = numbers[result["correct_choice_id"]]
         else:
             result["rubric"] = response.input_snapshot["item"]["rubric"]
             if outcome.data["result"] is not None:
