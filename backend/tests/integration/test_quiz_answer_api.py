@@ -71,6 +71,7 @@ def test_submit_and_idempotent_read_only_result(answerable, signed_in):
     if p.output["format"] == "MCQ":
         assert result.json()["score"] == result.json()["max_score"] == 1
         assert result.json()["correct_choice_id"] == "A"
+        assert result.json()["answer_choice_number"] == result.json()["correct_choice_number"] == 1
         assert result.json()["learning_status"] == "PENDING"
     else:
         assert result.json()["score"] is None and "rubric" not in result.json()
@@ -229,6 +230,7 @@ def test_duplicate_after_midnight_and_invalidation_still_returns_saved(
     assert response.status_code == 200, response.text
     result = signed_in.get(path(p) + "/result").json()
     assert result["availability"] == "INVALIDATED" and result["score"] is None
+    assert result["answer_choice_number"] == 1 and "correct_choice_number" not in result
     assert all(
         field not in result
         for field in ("claims", "feedback", "explanation", "correct_choice_id", "rubric")

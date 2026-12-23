@@ -152,7 +152,7 @@ def test_study_approval_does_not_restore_invalidated_score(review_quiz):
     card = page.locator("article").first
     fill_answer(card)
     card.get_by_role("button", name="답변 제출", exact=True).click()
-    expect(card.get_by_text("정답 보기: A", exact=True)).to_be_visible(timeout=10000)
+    expect(card.get_by_text("정답 보기: A. 개발용 보기 A", exact=True)).to_be_visible(timeout=10000)
     before = database_state(p.engine)
     apply(p.engine, blocked(43))
     page.get_by_role("link", name="검토함", exact=True).click()

@@ -62,6 +62,24 @@ def grade():
     return grading_request().model_copy(update={"prompt_version": "subjective-grading-v1"})
 
 
+def test_generation_instructions_follow_frozen_plan_version():
+    old = quiz()
+    current = old.model_copy(update={"prompt_version": "quiz-generation-v2"})
+    policy = snapshot(old).policy
+    original = json.loads(input_count_body(policy, old))["instructions"]
+    assert sha256(original.encode()).hexdigest() == (
+        "52fc9fbb5602f1ef88be90510c38792b497ded8c635effbccf042b0181c229db"
+    )
+    count = json.loads(input_count_body(policy, current))
+    _, body = prepare_call(policy, current, input_token_bound=8000)
+    instructions = json.loads(body)["instructions"]
+    assert instructions == count["instructions"]
+    assert instructions.startswith(original)
+    assert "조건과 질문" in instructions and "왜 맞는지" in instructions
+    with pytest.raises(LearningLlmError, match="NOT_CONFIGURED"):
+        input_count_body(policy, old.model_copy(update={"prompt_version": "unknown"}))
+
+
 def snapshot(request, model=LUNA):
     policy = OpenAIPolicy(
         model=model,
